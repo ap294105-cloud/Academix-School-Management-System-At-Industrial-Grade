@@ -1,6 +1,9 @@
+import hashlib
+import json
 import random
+import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 
@@ -39,7 +42,8 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
         if invoice["status"] == "PAID":
             raise HTTPException(status_code=400, detail="Invoice is already paid")
 
-        txn_id = f"TXN-{random.randint(10000000, 99999999)}"
+        txn_id = f"TXN-{uuid.uuid4().hex[:12].upper()}"
+        pay_method = body.get("paymentMethod", "CREDIT_CARD")
         conn.execute(
             'UPDATE "FeeInvoice" SET "status" = \'PAID\', "paidAt" = ?, "transactionId" = ? WHERE "id" = ?',
             (now_ms(), txn_id, invoice_id),
@@ -52,7 +56,7 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
                 conn,
                 student["userId"],
                 "Payment Successful",
-                f"Your payment of ${invoice['amount']} for {invoice['description']} was processed successfully (Txn: {txn_id}).",
+                f"Your payment of ${invoice['amount']} for {invoice['description']} was processed successfully via {pay_method} (Txn: {txn_id}).",
             )
             if student.get("parentId"):
                 parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
@@ -61,15 +65,23 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
                         conn,
                         parent["userId"],
                         "Payment Successful",
-                        f"Fee payment of ${invoice['amount']} for student {student['user']['name']} processed successfully (Txn: {txn_id}).",
+                        f"Fee payment of ${invoice['amount']} for student {student['user']['name']} processed successfully via {pay_method} (Txn: {txn_id}).",
                     )
 
         log_audit(
             conn,
             "PAY_FEE",
             user["email"],
-            f"Processed payment of ${invoice['amount']} for Invoice ID {invoice['id']}. Txn: {txn_id}",
+            f"Processed payment of ${invoice['amount']} ({pay_method}) for Invoice ID {invoice['id']}. Txn: {txn_id}",
         )
+        if updated:
+            updated["receipt"] = {
+                "receiptNumber": f"REC-{invoice['id'][:8].upper()}-{txn_id[4:10]}",
+                "paymentMethod": pay_method,
+                "paidAt": datetime.now(timezone.utc).isoformat(),
+                "verified": True,
+                "digitalSignature": hashlib.sha256(f"{txn_id}:{invoice['amount']}".encode()).hexdigest()[:16]
+            }
         return updated
 
 
@@ -197,8 +209,18 @@ def get_salary_payslip(user: Dict[str, Any] = Depends(get_current_user)):
 
     overtime = sub_hours * rate
     gross = base_pay + overtime
-    tax = round(gross * 0.15, 2)
-    net = gross - tax
+    
+    # Detailed dynamic tax and benefit deductions
+    federal_tax = round(gross * 0.12, 2)
+    state_tax = round(gross * 0.045, 2)
+    social_security = round(gross * 0.062, 2)
+    medicare = round(gross * 0.0145, 2)
+    health_benefit = 125.00
+    pension_401k = round(gross * 0.04, 2)
+    
+    total_deductions = round(federal_tax + state_tax + social_security + medicare + health_benefit + pension_401k, 2)
+    net = round(gross - total_deductions, 2)
+    
     return {
         "employeeName": employee_name,
         "basePay": base_pay,
@@ -206,9 +228,19 @@ def get_salary_payslip(user: Dict[str, Any] = Depends(get_current_user)):
         "ratePerHour": rate,
         "overtimeSalary": overtime,
         "grossPay": gross,
-        "taxDeductions": tax,
+        "taxDeductions": total_deductions,
+        "deductionsBreakdown": {
+            "federalWithholding": federal_tax,
+            "stateIncomeTax": state_tax,
+            "socialSecurityFICA": social_security,
+            "medicare": medicare,
+            "healthPlanPremium": health_benefit,
+            "retirement401k": pension_401k
+        },
         "netSalary": net,
-        "payPeriod": "June 2026",
+        "payPeriod": "November 2026",
+        "ytdGross": round(gross * 11, 2),
+        "ytdTaxes": round(total_deductions * 11, 2),
     }
 
 

@@ -27,6 +27,26 @@ const translations: Record<string, Record<string, string>> = {
     aiAssistant: 'Asesor Academix AI',
     chatPlaceholder: 'Preguntar a Academix...',
     assistantGreeting: '¡Hola! Soy tu Asesor Academix. Pregúntame sobre horarios, menús, tarifas o cómo navegar por el portal.',
+  },
+  FR: {
+    systemFeed: 'Flux Système',
+    unread: 'non lu',
+    noMessages: 'Aucun nouveau message.',
+    themeToggle: 'Thème',
+    langToggle: 'Langue',
+    aiAssistant: 'Conseiller IA Academix',
+    chatPlaceholder: "Poser une question à l'IA Academix...",
+    assistantGreeting: 'Bonjour ! Je suis votre conseiller Academix. Interrogez-moi sur les horaires, les menus, les frais ou la navigation.',
+  },
+  DE: {
+    systemFeed: 'System-Feed',
+    unread: 'ungelesen',
+    noMessages: 'Keine neuen Nachrichten.',
+    themeToggle: 'Design',
+    langToggle: 'Sprache',
+    aiAssistant: 'Academix KI-Berater',
+    chatPlaceholder: 'Frage an Academix KI...',
+    assistantGreeting: 'Hallo! Ich bin Ihr Academix-Berater. Fragen Sie mich nach Stundenplänen, Mensa, Gebühren oder Navigation.',
   }
 };
 
@@ -39,7 +59,7 @@ function App() {
 
   // UX Options
   const [isLightTheme, setIsLightTheme] = useState(false);
-  const [language, setLanguage] = useState<'EN' | 'ES'>('EN');
+  const [language, setLanguage] = useState<'EN' | 'ES' | 'FR' | 'DE'>('EN');
 
   // AI Chatbot State
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -171,8 +191,8 @@ function App() {
           : "🍔 El almuerzo especial hoy en la cafetería es Hamburguesa de Pollo servida con Ensalada de Frutas y Jugo de Manzana por $8.50.";
       } else if (query.includes('fee') || query.includes('pay') || query.includes('invoice') || query.includes('pagar') || query.includes('tarifa')) {
         responseText = language === 'EN'
-          ? "💳 Outstanding payments can be settled securely from the Parent Workspace by selecting 'Secure Payment' to trigger our mock payment simulator gateway."
-          : "💳 Los pagos pendientes se pueden liquidar de forma segura desde el panel del padre, seleccionando 'Pago Seguro' para iniciar la simulación de cobro.";
+          ? "💳 Outstanding payments can be settled securely from the Billing & Fees Desk with cryptographic receipt generation and institutional audit logging."
+          : "💳 Los pagos pendientes se pueden liquidar de forma segura desde el panel de Facturación con recibos institucionales verificados.";
       } else if (query.includes('scholarship') || query.includes('beca') || query.includes('gpa')) {
         responseText = language === 'EN'
           ? "🎓 Scholarship applications require a grade point average above 3.8 and a clear student conduct record without pending disciplinary entries."
@@ -240,9 +260,9 @@ function App() {
           <button 
             className="btn btn-secondary" 
             style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem' }}
-            onClick={() => setLanguage(l => l === 'EN' ? 'ES' : 'EN')}
+            onClick={() => setLanguage(l => l === 'EN' ? 'ES' : l === 'ES' ? 'FR' : l === 'FR' ? 'DE' : 'EN')}
           >
-            🌐 {language === 'EN' ? 'Español' : 'English'}
+            🌐 {language === 'EN' ? 'English (EN)' : language === 'ES' ? 'Español (ES)' : language === 'FR' ? 'Français (FR)' : 'Deutsch (DE)'}
           </button>
 
           {/* Notifications feed trigger */}

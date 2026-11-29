@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { EcosystemModuleModal } from './EcosystemModuleModal';
 
 interface SidebarProps {
   user: {
@@ -227,6 +228,7 @@ const ecosystemApps = [
 export function Sidebar({ user, activeTab, setActiveTab, onLogout }: SidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showDirectory, setShowDirectory] = useState(false);
+  const [selectedEcosystemApp, setSelectedEcosystemApp] = useState<{ name: string; icon: string; cat: string } | null>(null);
 
   const getInitials = (name: string) => {
     return name
@@ -266,7 +268,8 @@ export function Sidebar({ user, activeTab, setActiveTab, onLogout }: SidebarProp
   const menuItems = getMenuItems();
 
   const handleLaunchEcosystemApp = (name: string) => {
-    alert(`🎉 Dynamic EduOS Module Loaded: "${name}"\n--------------------------------------------\nTelemetry verification stream is active. Sandbox logs registered in background.`);
+    const found = ecosystemApps.find(a => a.name === name) || { name, icon: '📱', cat: 'ECOSYSTEM' };
+    setSelectedEcosystemApp(found);
     setSearchQuery('');
   };
 
@@ -396,6 +399,11 @@ export function Sidebar({ user, activeTab, setActiveTab, onLogout }: SidebarProp
           </div>
         </div>
       )}
+      {/* Dynamic Ecosystem Module Workspace Modal */}
+      <EcosystemModuleModal
+        app={selectedEcosystemApp}
+        onClose={() => setSelectedEcosystemApp(null)}
+      />
     </aside>
   );
 }

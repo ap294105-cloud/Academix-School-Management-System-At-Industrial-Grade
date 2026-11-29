@@ -1,3 +1,4 @@
+import math
 import random
 from datetime import datetime, timezone
 from typing import Any, Dict
@@ -174,12 +175,64 @@ def update_incident_status(incident_id: str, body: Dict[str, Any] = Body(...), u
         return incident
 
 
+# Persistent smart relay switches for campus automation
+IOT_RELAY_STATES = {
+    "hvac_main_quad": True,
+    "solar_inverter_bank": True,
+    "perimeter_ir_sensors": True,
+    "water_recirculation_pump": True,
+    "lab_exhaust_ventilation": False,
+    "server_rack_ac_aux": True,
+}
+
+
 @router.get("/api/infrastructure/iot")
 def get_iot_meters():
+    now = datetime.now(timezone.utc)
+    hour_fraction = now.hour + (now.minute / 60.0)
+    cycle = math.sin((hour_fraction - 6) * math.pi / 12)
+
+    base_kwh = 110.0 + max(0.0, cycle) * 35.0 + (5.0 if IOT_RELAY_STATES["hvac_main_quad"] else -15.0)
+    base_water = 380.0 + max(0.0, cycle) * 120.0
+    solar_generation = max(0.0, cycle * 42.5) if (7 <= now.hour <= 18) else 0.0
+    server_temp = 19.4 + (0.8 if not IOT_RELAY_STATES["server_rack_ac_aux"] else 0.0)
+
     return {
-        "electricityKWh": round(120 + random.random() * 15, 1),
-        "waterLitres": round(450 + random.random() * 50, 1),
-        "lastUpdated": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
+        "electricityKWh": round(base_kwh, 1),
+        "waterLitres": round(base_water, 1),
+        "solarKWh": round(solar_generation, 1),
+        "serverTempC": round(server_temp, 1),
+        "relays": IOT_RELAY_STATES,
+        "gridStatus": "ONLINE_STABLE",
+        "powerFactor": 0.98,
+        "lastUpdated": now.strftime("%H:%M:%S UTC"),
+        "fleet": [
+            {"busId": "BUS-101", "route": "North Corridor", "status": "IN_SERVICE", "fuelPct": 78, "speedKmh": 42},
+            {"busId": "BUS-102", "route": "West Express", "status": "IN_SERVICE", "fuelPct": 85, "speedKmh": 36},
+            {"busId": "BUS-103", "route": "South Suburban", "status": "DEPOT_CHARGING", "fuelPct": 100, "speedKmh": 0},
+        ],
+    }
+
+
+@router.post("/api/infrastructure/iot/control")
+def toggle_iot_relay(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "ADMIN":
+        raise HTTPException(status_code=403, detail="Admin permissions required to operate IoT relays")
+
+    relay_id = body.get("relayId")
+    state = body.get("state")
+    if relay_id not in IOT_RELAY_STATES:
+        raise HTTPException(status_code=400, detail=f"Unknown relay device '{relay_id}'")
+
+    IOT_RELAY_STATES[relay_id] = bool(state)
+    with get_db() as conn:
+        log_audit(conn, "IOT_RELAY_TOGGLE", user["email"], f"Toggled IoT relay '{relay_id}' to {state}")
+
+    return {
+        "success": True,
+        "relayId": relay_id,
+        "newState": IOT_RELAY_STATES[relay_id],
+        "message": f"Hardware relay '{relay_id}' switched to {'ENGAGED' if state else 'DISENGAGED'}.",
     }
 
 

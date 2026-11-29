@@ -10,6 +10,9 @@ import { BillingInvoicingDeskWidget } from '../components/Phase7Widgets';
 
 export function CCTVFeed({ label }: { label: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [visionMode, setVisionMode] = useState<'NORMAL' | 'NIGHT' | 'THERMAL'>('NORMAL');
+  const [zoomLevel, setZoomLevel] = useState(1.0);
+  const [snapToast, setSnapToast] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -19,56 +22,74 @@ export function CCTVFeed({ label }: { label: string }) {
 
     let animId: number;
     let frame = 0;
-    
+
     const draw = () => {
-      ctx.fillStyle = '#020617';
+      // Background based on vision mode
+      if (visionMode === 'NIGHT') {
+        ctx.fillStyle = '#011c0f';
+      } else if (visionMode === 'THERMAL') {
+        ctx.fillStyle = '#1e053a';
+      } else {
+        ctx.fillStyle = '#020617';
+      }
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.05)';
+      // Grid overlay
+      const gridColor = visionMode === 'NIGHT' ? 'rgba(34, 197, 94, 0.12)' : visionMode === 'THERMAL' ? 'rgba(236, 72, 153, 0.15)' : 'rgba(16, 185, 129, 0.08)';
+      ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
-      for (let i = 0; i < canvas.width; i += 20) {
+      for (let i = 0; i < canvas.width; i += 24) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
         ctx.lineTo(i, canvas.height);
         ctx.stroke();
       }
-      for (let j = 0; j < canvas.height; j += 20) {
+      for (let j = 0; j < canvas.height; j += 24) {
         ctx.beginPath();
         ctx.moveTo(0, j);
         ctx.lineTo(canvas.width, j);
         ctx.stroke();
       }
 
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.15)';
+      // Dynamic motion sweep line
+      const sweepColor = visionMode === 'NIGHT' ? 'rgba(74, 222, 128, 0.35)' : visionMode === 'THERMAL' ? 'rgba(244, 114, 182, 0.4)' : 'rgba(16, 185, 129, 0.25)';
+      ctx.strokeStyle = sweepColor;
       ctx.lineWidth = 2;
-      const sweepY = (frame * 1.5) % canvas.height;
+      const sweepY = (frame * 1.8) % canvas.height;
       ctx.beginPath();
       ctx.moveTo(0, sweepY);
       ctx.lineTo(canvas.width, sweepY);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.3)';
-      ctx.lineWidth = 1.5;
-      const targetX = 30 + Math.sin(frame * 0.02) * 50 + (canvas.width - 100)/2;
-      const targetY = 20 + Math.cos(frame * 0.03) * 20 + (canvas.height - 60)/2;
-      ctx.strokeRect(targetX, targetY, 30, 30);
-      
-      ctx.fillStyle = '#10b981';
-      ctx.font = '7px monospace';
-      ctx.fillText('SCAN TRK: LOCK', targetX + 2, targetY - 4);
+      // Motion tracking bounding box
+      const targetX = 40 + Math.sin(frame * 0.02) * 50 + (canvas.width - 120) / 2;
+      const targetY = 25 + Math.cos(frame * 0.03) * 20 + (canvas.height - 70) / 2;
+      const boxSize = 32 * zoomLevel;
 
-      if (Math.floor(frame / 30) % 2 === 0) {
+      ctx.strokeStyle = visionMode === 'THERMAL' ? '#f43f5e' : '#10b981';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(targetX, targetY, boxSize, boxSize);
+
+      // Corner target brackets
+      ctx.fillStyle = visionMode === 'THERMAL' ? '#fbbf24' : '#10b981';
+      ctx.font = '8px monospace';
+      ctx.fillText(`TRK: ZONE-04 [${(zoomLevel * 100).toFixed(0)}%]`, targetX + 2, targetY - 5);
+
+      // Blinking live recording dot
+      if (Math.floor(frame / 25) % 2 === 0) {
         ctx.fillStyle = '#ef4444';
         ctx.beginPath();
-        ctx.arc(canvas.width - 15, 15, 3, 0, Math.PI * 2);
+        ctx.arc(canvas.width - 15, 15, 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      ctx.fillStyle = '#10b981';
-      ctx.font = '8px monospace';
-      ctx.fillText(`● REC [${label}]`, 10, 18);
-      ctx.fillText(`TS: ${new Date().toLocaleTimeString()}`, 10, canvas.height - 10);
-      
+      // HUD Telemetry Overlays
+      ctx.fillStyle = visionMode === 'NIGHT' ? '#4ade80' : visionMode === 'THERMAL' ? '#f472b6' : '#10b981';
+      ctx.font = '8.5px monospace';
+      ctx.fillText(`● LIVE [${label}] • ${visionMode}`, 10, 16);
+      ctx.fillText(`1080p60 • 4.8 Mbps • H.265`, 10, 28);
+      ctx.fillText(`TS: ${new Date().toLocaleTimeString()} UTC`, 10, canvas.height - 8);
+
       frame++;
       animId = requestAnimationFrame(draw);
     };
@@ -78,42 +99,110 @@ export function CCTVFeed({ label }: { label: string }) {
     return () => {
       cancelAnimationFrame(animId);
     };
-  }, [label]);
+  }, [label, visionMode, zoomLevel]);
 
   const handleSnapshot = () => {
     try {
       const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.frequency.setValueAtTime(600, ctx.currentTime);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.setValueAtTime(800, ctx.currentTime);
       gain.gain.setValueAtTime(0.04, ctx.currentTime);
-      osc.start(); osc.stop(ctx.currentTime + 0.12);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.1);
     } catch (e) {}
-    alert(`📸 Snapshot frame from [${label}] captured and saved to disk cache!`);
+
+    setSnapToast(true);
+    setTimeout(() => setSnapToast(false), 2400);
   };
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <canvas
         ref={canvasRef}
-        width={240}
-        height={120}
+        width={320}
+        height={150}
         style={{
           width: '100%',
           height: '100%',
-          borderRadius: '6px',
+          borderRadius: '8px',
           border: '1px solid var(--border-color)',
-          boxShadow: '0 0 15px rgba(16, 185, 129, 0.05)',
-          display: 'block'
+          boxShadow: '0 0 15px rgba(16, 185, 129, 0.08)',
+          display: 'block',
         }}
       />
-      <button
-        style={{ position: 'absolute', top: '0.4rem', right: '0.4rem', padding: '0.15rem 0.35rem', fontSize: '0.6rem', background: 'rgba(0,0,0,0.6)', border: '1px solid rgba(255,255,255,0.2)', color: '#fff', borderRadius: '4px', cursor: 'pointer' }}
-        onClick={handleSnapshot}
-      >
-        📷 SNAP
-      </button>
+
+      {/* Snapshot Toast Notification */}
+      {snapToast && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: '1.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(16, 185, 129, 0.95)',
+            color: '#020617',
+            padding: '0.25rem 0.65rem',
+            borderRadius: '4px',
+            fontSize: '0.7rem',
+            fontWeight: 700,
+            pointerEvents: 'none',
+            zIndex: 10,
+          }}
+        >
+          ✓ Snapshot Frame Saved
+        </div>
+      )}
+
+      {/* Controls Overlay */}
+      <div style={{ position: 'absolute', top: '0.4rem', right: '0.4rem', display: 'flex', gap: '0.3rem', zIndex: 5 }}>
+        <button
+          style={{
+            padding: '0.15rem 0.4rem',
+            fontSize: '0.65rem',
+            background: 'rgba(0,0,0,0.7)',
+            border: '1px solid rgba(255,255,255,0.2)',
+            color: '#fff',
+            borderRadius: '4px',
+            cursor: 'pointer',
+          }}
+          title="Toggle Optical Vision Mode"
+          onClick={() => setVisionMode(prev => prev === 'NORMAL' ? 'NIGHT' : prev === 'NIGHT' ? 'THERMAL' : 'NORMAL')}
+        >
+          {visionMode === 'NORMAL' ? '🌙 NV' : visionMode === 'NIGHT' ? '🔥 IR' : '☀️ RGB'}
+        </button>
+        <button
+          style={{
+            padding: '0.15rem 0.35rem',
+            fontSize: '0.65rem',
+            background: 'rgba(0,0,0,0.7)',
+            border: '1px solid rgba(255,255,255,0.2)',
+            color: '#fff',
+            borderRadius: '4px',
+            cursor: 'pointer',
+          }}
+          title="Zoom Level"
+          onClick={() => setZoomLevel(prev => prev >= 1.5 ? 1.0 : prev + 0.25)}
+        >
+          🔍 {zoomLevel.toFixed(1)}x
+        </button>
+        <button
+          style={{
+            padding: '0.15rem 0.45rem',
+            fontSize: '0.65rem',
+            background: 'rgba(16, 185, 129, 0.3)',
+            border: '1px solid rgba(16, 185, 129, 0.6)',
+            color: '#fff',
+            borderRadius: '4px',
+            cursor: 'pointer',
+          }}
+          onClick={handleSnapshot}
+        >
+          📷 SNAP
+        </button>
+      </div>
     </div>
   );
 }

@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.db import get_db
-from app.routers import academic, ai_appstore, auth, dashboard, enterprise, finance, infrastructure, phases
+from app.routers import academic, ai_appstore, auth, dashboard, ecosystem, enterprise, finance, infrastructure, phases
 
 app = FastAPI(title="Academix School Management System API (Python)")
 
@@ -44,3 +44,4 @@ app.include_router(enterprise.router)
 app.include_router(infrastructure.router)
 app.include_router(ai_appstore.router)
 app.include_router(phases.router)
+app.include_router(ecosystem.router)
