@@ -1,0 +1,453 @@
+import json
+import random
+from typing import Any, Dict
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+
+from app.auth import get_current_user, require_roles
+from app.db import (
+    create_notification,
+    fetch_all,
+    fetch_one,
+    gen_id,
+    get_db,
+    get_student_with_user,
+    get_teacher_with_user,
+    log_audit,
+    now_ms,
+    parse_date_to_ms,
+)
+
+router = APIRouter()
+
+
+@router.get("/api/academics/classes")
+def get_classes(user: Dict[str, Any] = Depends(require_roles(["ADMIN", "TEACHER"]))):
+    with get_db() as conn:
+        if user["role"] == "ADMIN":
+            classes = fetch_all(conn, 'SELECT * FROM "Class"')
+            for c in classes:
+                c["teacher"] = get_teacher_with_user(conn, c["teacherId"]) if c.get("teacherId") else None
+                cnt = conn.execute('SELECT COUNT(*) FROM "StudentProfile" WHERE "classId" = ?', (c["id"],)).fetchone()[0]
+                c["_count"] = {"students": cnt}
+            return classes
+
+        teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
+
+        classes = fetch_all(conn, 'SELECT * FROM "Class" WHERE "teacherId" = ?', (teacher["id"],))
+        for c in classes:
+            cnt = conn.execute('SELECT COUNT(*) FROM "StudentProfile" WHERE "classId" = ?', (c["id"],)).fetchone()[0]
+            c["_count"] = {"students": cnt}
+        return classes
+
+
+@router.get("/api/academics/classes/{class_id}/students")
+def get_class_students(class_id: str, user: Dict[str, Any] = Depends(require_roles(["ADMIN", "TEACHER"]))):
+    with get_db() as conn:
+        students = fetch_all(conn, 'SELECT * FROM "StudentProfile" WHERE "classId" = ?', (class_id,))
+        for s in students:
+            s["user"] = fetch_one(conn, 'SELECT "id", "name", "email" FROM "User" WHERE "id" = ?', (s["userId"],))
+            s["attendance"] = fetch_all(
+                conn,
+                'SELECT * FROM "Attendance" WHERE "studentId" = ? ORDER BY "date" DESC LIMIT 10',
+                (s["id"],),
+            )
+            marks = fetch_all(conn, 'SELECT * FROM "Mark" WHERE "studentId" = ?', (s["id"],))
+            for m in marks:
+                m["subject"] = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
+            s["marks"] = marks
+        return students
+
+
+@router.post("/api/academics/attendance")
+def mark_attendance(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(require_roles(["ADMIN", "TEACHER"]))):
+    class_id = body.get("classId")
+    date_str = body.get("date")
+    records = body.get("attendanceRecords")
+
+    if not class_id or not date_str or not isinstance(records, list):
+        raise HTTPException(status_code=400, detail="Missing parameters")
+
+    date_ms = parse_date_to_ms(date_str)
+
+    with get_db() as conn:
+        for rec in records:
+            conn.execute(
+                'INSERT INTO "Attendance" ("id", "studentId", "classId", "date", "status", "remarks") VALUES (?, ?, ?, ?, ?, ?)',
+                (gen_id(), rec["studentId"], class_id, date_ms, rec["status"], rec.get("remarks")),
+            )
+
+        for rec in records:
+            if rec.get("status") == "ABSENT":
+                student = get_student_with_user(conn, rec["studentId"])
+                if student and student.get("parentId"):
+                    parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
+                    if parent:
+                        create_notification(
+                            conn,
+                            parent["userId"],
+                            "Attendance Alert: Absent",
+                            f"{student['user']['name']} was marked ABSENT today ({date_str}).",
+                        )
+
+        log_audit(
+            conn,
+            "MARK_ATTENDANCE",
+            user["email"],
+            f"Marked attendance for class {class_id} on {date_str}. Total records: {len(records)}",
+        )
+        return {"success": True}
+
+
+@router.post("/api/academics/marks")
+def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(require_roles(["ADMIN", "TEACHER"]))):
+    student_id = body.get("studentId")
+    subject_id = body.get("subjectId")
+    exam_type = body.get("examType")
+    score = body.get("score")
+    max_score = body.get("maxScore")
+
+    if not student_id or not subject_id or not exam_type or score is None or not max_score:
+        raise HTTPException(status_code=400, detail="Missing parameters")
+
+    mark_id = gen_id()
+    with get_db() as conn:
+        conn.execute(
+            'INSERT INTO "Mark" ("id", "studentId", "subjectId", "examType", "score", "maxScore", "date") VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (mark_id, student_id, subject_id, exam_type, float(score), float(max_score), now_ms()),
+        )
+        mark = fetch_one(conn, 'SELECT * FROM "Mark" WHERE "id" = ?', (mark_id,))
+        student = get_student_with_user(conn, student_id)
+        subject = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (subject_id,))
+        mark["student"] = student
+        mark["subject"] = subject
+
+        subj_name = subject["name"] if subject else "Subject"
+        if student:
+            create_notification(
+                conn,
+                student["userId"],
+                "New Score Posted",
+                f"Your score for {subj_name} ({exam_type}) has been uploaded: {score}/{max_score}.",
+            )
+            if student.get("parentId"):
+                parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
+                if parent:
+                    create_notification(
+                        conn,
+                        parent["userId"],
+                        "Child Score Update",
+                        f"New score for {student['user']['name']} in {subj_name} ({exam_type}): {score}/{max_score}.",
+                    )
+
+            log_audit(
+                conn,
+                "SUBMIT_MARK",
+                user["email"],
+                f"Submitted score for student {student['user']['name']}: {score}/{max_score} in {subj_name}",
+            )
+
+        return mark
+
+
+@router.get("/api/academics/subjects")
+def get_subjects(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        return fetch_all(conn, 'SELECT * FROM "Subject"')
+
+
+# --- Domain 1: Academic LMS Extended Routes ---
+@router.post("/api/academic/syllabus")
+def create_syllabus(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "TEACHER":
+        raise HTTPException(status_code=403, detail="Only teachers can access this module")
+
+    subject = body.get("subject")
+    grade = body.get("grade")
+    if not subject or not grade:
+        raise HTTPException(status_code=400, detail="Subject and Grade are required")
+
+    with get_db() as conn:
+        teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
+
+        content = (
+            f"30-Week Syllabus: {subject} ({grade})\n"
+            "----------------------------------------\n"
+            "Weeks 1-5: Foundational concepts & core vocabulary check\n"
+            "Weeks 6-10: Advanced applications & practical lab workshops\n"
+            "Weeks 11-15: Midterm evaluation review & research seminar\n"
+            "Weeks 16-20: Intermediate theories & class group case study reviews\n"
+            "Weeks 21-25: Specialized subjects deep dives & essay writing\n"
+            "Weeks 26-30: Final examinations revisions & portfolio evaluations"
+        )
+        sid = gen_id()
+        conn.execute(
+            'INSERT INTO "Syllabus" ("id", "teacherId", "title", "grade", "weeks", "content", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (sid, teacher["id"], f"{subject} Curriculum Plan", grade, 30, content, now_ms()),
+        )
+        return fetch_one(conn, 'SELECT * FROM "Syllabus" WHERE "id" = ?', (sid,))
+
+
+@router.get("/api/academic/syllabus")
+def get_syllabi(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        items = fetch_all(conn, 'SELECT * FROM "Syllabus" ORDER BY "createdAt" DESC')
+        for item in items:
+            item["teacher"] = get_teacher_with_user(conn, item["teacherId"])
+        return items
+
+
+@router.post("/api/academic/plagiarism")
+def scan_plagiarism(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Only students can submit assignments")
+
+    title = body.get("title")
+    text = body.get("text")
+    if not title or not text:
+        raise HTTPException(status_code=400, detail="Title and content text are required")
+
+    with get_db() as conn:
+        student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
+        match_rate = round(random.random() * 25, 1)
+        ai_rate = round(random.random() * 40, 1)
+        report = f"Plagiarism Check Result: {match_rate}% match with internet assets. AI Writing Probability: {ai_rate}%. Text analyzed: {text[:100]}..."
+        sub_id = gen_id()
+        conn.execute(
+            'INSERT INTO "AssignmentSubmission" ("id", "studentId", "title", "filePath", "matchRate", "aiRate", "report", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (sub_id, student["id"], title, "assignment_doc.pdf", match_rate, ai_rate, report, now_ms()),
+        )
+        return fetch_one(conn, 'SELECT * FROM "AssignmentSubmission" WHERE "id" = ?', (sub_id,))
+
+
+@router.get("/api/academic/plagiarism")
+def get_submissions(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        if user.get("role") == "STUDENT":
+            student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+            if not student:
+                raise HTTPException(status_code=404, detail="Student not found")
+            return fetch_all(
+                conn,
+                'SELECT * FROM "AssignmentSubmission" WHERE "studentId" = ? ORDER BY "createdAt" DESC',
+                (student["id"],),
+            )
+        items = fetch_all(conn, 'SELECT * FROM "AssignmentSubmission" ORDER BY "createdAt" DESC')
+        for item in items:
+            item["student"] = get_student_with_user(conn, item["studentId"])
+        return items
+
+
+@router.get("/api/academic/learning-path")
+def get_learning_path(user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Only students can access study paths")
+
+    with get_db() as conn:
+        student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found")
+
+        marks = fetch_all(conn, 'SELECT * FROM "Mark" WHERE "studentId" = ?', (student["id"],))
+        low_subjects = []
+        for m in marks:
+            if m["maxScore"] and (m["score"] / m["maxScore"]) < 0.8:
+                subj = fetch_one(conn, 'SELECT "name" FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
+                if subj:
+                    low_subjects.append(subj["name"])
+
+        if not low_subjects:
+            recommendations = [
+                "🌟 Outstanding grades detected! Keep it up. Try advanced curriculum sheets: 'MATH-102: Vector Space Calculus'",
+                "💡 Review advanced syllabus reading material: 'HIST-304: Modern World Revolutions'",
+            ]
+        else:
+            recommendations = [
+                f"⚠️ Review recommendation for {sub}: Complete worksheet 'Remedial {sub} foundations exercise' and view matching standard textbooks chapters."
+                for sub in low_subjects
+            ]
+        return {"gpaScore": 3.9, "recommendations": recommendations}
+
+
+# --- Phase 4: Quizzes & Library ---
+@router.get("/api/academics/quizzes")
+def get_quizzes(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        if user.get("role") == "TEACHER":
+            teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+            if not teacher:
+                raise HTTPException(status_code=404, detail="Teacher profile not found")
+            quizzes = fetch_all(conn, 'SELECT * FROM "Quiz" WHERE "teacherId" = ?', (teacher["id"],))
+        else:
+            quizzes = fetch_all(conn, 'SELECT * FROM "Quiz"')
+
+        for q in quizzes:
+            q["questions"] = fetch_all(conn, 'SELECT * FROM "Question" WHERE "quizId" = ?', (q["id"],))
+        return quizzes
+
+
+@router.post("/api/academics/quizzes")
+def create_quiz(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "TEACHER":
+        raise HTTPException(status_code=403, detail="Only teachers can build quizzes")
+
+    title = body.get("title")
+    class_id = body.get("classId")
+    questions = body.get("questions")
+    if not title or not class_id or not isinstance(questions, list):
+        raise HTTPException(status_code=400, detail="title, classId, and questions array are required")
+
+    with get_db() as conn:
+        teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
+
+        quiz_id = gen_id()
+        conn.execute(
+            'INSERT INTO "Quiz" ("id", "teacherId", "classId", "title", "createdAt") VALUES (?, ?, ?, ?, ?)',
+            (quiz_id, teacher["id"], class_id, title, now_ms()),
+        )
+        for q in questions:
+            conn.execute(
+                'INSERT INTO "Question" ("id", "quizId", "question", "options", "answer") VALUES (?, ?, ?, ?, ?)',
+                (gen_id(), quiz_id, q["question"], json.dumps(q["options"]), q["answer"]),
+            )
+        full_quiz = fetch_one(conn, 'SELECT * FROM "Quiz" WHERE "id" = ?', (quiz_id,))
+        full_quiz["questions"] = fetch_all(conn, 'SELECT * FROM "Question" WHERE "quizId" = ?', (quiz_id,))
+        return {"success": True, "quiz": full_quiz}
+
+
+@router.post("/api/academics/quizzes/{quiz_id}/submit")
+def submit_quiz_answers(quiz_id: str, body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Only students can submit answers")
+
+    submissions = body.get("submissions")
+    if not submissions:
+        raise HTTPException(status_code=400, detail="submissions answers object is required")
+
+    with get_db() as conn:
+        student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
+        quiz = fetch_one(conn, 'SELECT * FROM "Quiz" WHERE "id" = ?', (quiz_id,))
+        if not quiz:
+            raise HTTPException(status_code=404, detail="Quiz not found")
+
+        questions = fetch_all(conn, 'SELECT * FROM "Question" WHERE "quizId" = ?', (quiz_id,))
+        correct_count = sum(1 for q in questions if submissions.get(q["id"]) == q["answer"])
+        max_score = len(questions) or 1
+        score = correct_count
+        rate = round((score / max_score) * 100)
+
+        subj = fetch_one(conn, 'SELECT "id" FROM "Subject" LIMIT 1')
+        subject_id = subj["id"] if subj else "default-subject"
+
+        conn.execute(
+            'INSERT INTO "Mark" ("id", "studentId", "subjectId", "examType", "score", "maxScore", "date") VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (gen_id(), student["id"], subject_id, "QUIZ", float(score), float(max_score), now_ms()),
+        )
+
+        return {
+            "success": True,
+            "score": score,
+            "maxScore": max_score,
+            "rate": rate,
+            "message": f"Graded: {correct_count}/{len(questions)} correct answers. Score synced to ledger.",
+        }
+
+
+@router.get("/api/library/books")
+def get_library_books(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        books = fetch_all(conn, 'SELECT * FROM "Book"')
+        if not books:
+            defaults = [
+                ("Clean Code: Handbook of Agile Software Craftsmanship", "Robert C. Martin", "LIB-901", 3, "https://sample.pdf"),
+                ("Introduction to Algorithms (CLRS 3rd Edition)", "Thomas H. Cormen", "LIB-902", 2, "https://sample.pdf"),
+                ("The Pragmatic Programmer: Your Journey to Mastery", "David Thomas", "LIB-903", 5, "https://sample.pdf"),
+            ]
+            for title, author, barcode, qty, pdf_url in defaults:
+                conn.execute(
+                    'INSERT INTO "Book" ("id", "title", "author", "barcode", "quantity", "pdfUrl") VALUES (?, ?, ?, ?, ?, ?)',
+                    (gen_id(), title, author, barcode, qty, pdf_url),
+                )
+            books = fetch_all(conn, 'SELECT * FROM "Book"')
+
+        checkouts = []
+        if user.get("role") == "STUDENT":
+            student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+            if student:
+                checkouts = fetch_all(
+                    conn,
+                    'SELECT * FROM "BookCheckout" WHERE "studentId" = ? AND "status" = \'ACTIVE\'',
+                    (student["id"],),
+                )
+                for c in checkouts:
+                    c["book"] = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (c["bookId"],))
+
+        return {"books": books, "checkouts": checkouts}
+
+
+@router.post("/api/library/checkout")
+def checkout_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Only students can check out books")
+
+    book_id = body.get("bookId")
+    if not book_id:
+        raise HTTPException(status_code=400, detail="bookId is required")
+
+    with get_db() as conn:
+        student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
+        book = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (book_id,))
+        if not book:
+            raise HTTPException(status_code=404, detail="Book not found")
+        if book["quantity"] <= 0:
+            raise HTTPException(status_code=400, detail="Copy not available currently")
+
+        conn.execute('UPDATE "Book" SET "quantity" = ? WHERE "id" = ?', (book["quantity"] - 1, book_id))
+        cid = gen_id()
+        conn.execute(
+            'INSERT INTO "BookCheckout" ("id", "bookId", "studentId", "checkoutDate", "status") VALUES (?, ?, ?, ?, ?)',
+            (cid, book_id, student["id"], now_ms(), "ACTIVE"),
+        )
+        log = fetch_one(conn, 'SELECT * FROM "BookCheckout" WHERE "id" = ?', (cid,))
+        return {"success": True, "checkout": log}
+
+
+@router.post("/api/library/return")
+def return_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "STUDENT":
+        raise HTTPException(status_code=403, detail="Only students can return checked out books")
+
+    checkout_id = body.get("checkoutId")
+    if not checkout_id:
+        raise HTTPException(status_code=400, detail="checkoutId is required")
+
+    with get_db() as conn:
+        log = fetch_one(conn, 'SELECT * FROM "BookCheckout" WHERE "id" = ?', (checkout_id,))
+        if not log:
+            raise HTTPException(status_code=404, detail="Checkout log not found")
+
+        book = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (log["bookId"],))
+        if book:
+            conn.execute('UPDATE "Book" SET "quantity" = ? WHERE "id" = ?', (book["quantity"] + 1, log["bookId"]))
+
+        conn.execute(
+            'UPDATE "BookCheckout" SET "status" = \'RETURNED\', "returnDate" = ? WHERE "id" = ?',
+            (now_ms(), checkout_id),
+        )
+        updated = fetch_one(conn, 'SELECT * FROM "BookCheckout" WHERE "id" = ?', (checkout_id,))
+        return {"success": True, "checkout": updated}

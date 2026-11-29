@@ -3,12 +3,12 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "src/index.ts"
+      "destination": "/api/index"
     }
   ],
   "functions": {
-    "src/index.ts": {
-      "includeFiles": "prisma/**"
+    "api/index.py": {
+      "includeFiles": "prisma/dev.db"
     }
   }
 }

@@ -7,3 +7,7 @@ build/
 *.log
 .eslintcache
 .tsbuildinfo
+__pycache__/
+*.py[cod]
+.venv/
+venv/

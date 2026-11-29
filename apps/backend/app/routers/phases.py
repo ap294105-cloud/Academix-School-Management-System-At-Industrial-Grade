@@ -1,0 +1,207 @@
+import json
+from typing import Any, Dict
+
+from fastapi import APIRouter, Body, Depends, HTTPException
+
+from app.auth import get_current_user
+from app.db import fetch_all, fetch_one, gen_id, get_db, get_teacher_with_user, now_ms, parse_date_to_ms
+
+router = APIRouter()
+
+
+# --- Medical Records ---
+@router.get("/api/medical/{student_id}")
+def get_medical_record(student_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        record = fetch_one(conn, 'SELECT * FROM "MedicalRecord" WHERE "studentId" = ?', (student_id,))
+        if not record:
+            return {
+                "studentId": student_id,
+                "allergies": "None reported",
+                "medicalHistory": "No chronic condition registry",
+                "immunizationChecks": json.dumps(
+                    {
+                        "MMR": "CHECKED",
+                        "DTaP": "CHECKED",
+                        "Polio": "CHECKED",
+                        "HepB": "CHECKED",
+                        "Varicella": "PENDING",
+                    }
+                ),
+            }
+        return record
+
+
+@router.post("/api/medical")
+def save_medical_record(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    student_id = body.get("studentId")
+    if not student_id:
+        raise HTTPException(status_code=400, detail="studentId is required")
+
+    allergies = body.get("allergies") or "None reported"
+    history = body.get("medicalHistory") or "No chronic condition registry"
+    imm = body.get("immunizationChecks") or "{}"
+
+    with get_db() as conn:
+        existing = fetch_one(conn, 'SELECT "id" FROM "MedicalRecord" WHERE "studentId" = ?', (student_id,))
+        if existing:
+            conn.execute(
+                'UPDATE "MedicalRecord" SET "allergies" = ?, "medicalHistory" = ?, "immunizationChecks" = ?, "updatedAt" = ? WHERE "studentId" = ?',
+                (allergies, history, imm, now_ms(), student_id),
+            )
+        else:
+            conn.execute(
+                'INSERT INTO "MedicalRecord" ("id", "studentId", "allergies", "medicalHistory", "immunizationChecks", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
+                (gen_id(), student_id, allergies, history, imm, now_ms()),
+            )
+        record = fetch_one(conn, 'SELECT * FROM "MedicalRecord" WHERE "studentId" = ?', (student_id,))
+        return {"success": True, "record": record}
+
+
+# --- Resource Requisitions ---
+@router.get("/api/logistics/requisitions")
+def get_requisitions(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        if user["role"] == "ADMIN":
+            items = fetch_all(conn, 'SELECT * FROM "ResourceRequisition" ORDER BY "createdAt" DESC')
+            for r in items:
+                r["teacher"] = get_teacher_with_user(conn, r["teacherId"])
+            return items
+        if user["role"] == "TEACHER":
+            teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+            if not teacher:
+                raise HTTPException(status_code=404, detail="Teacher profile not found")
+            return fetch_all(
+                conn,
+                'SELECT * FROM "ResourceRequisition" WHERE "teacherId" = ? ORDER BY "createdAt" DESC',
+                (teacher["id"],),
+            )
+        raise HTTPException(status_code=403, detail="Access denied")
+
+
+@router.post("/api/logistics/requisitions")
+def create_requisition(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "TEACHER":
+        raise HTTPException(status_code=403, detail="Only teachers can file requisitions")
+
+    item_name = body.get("itemName")
+    quantity = body.get("quantity")
+    est_cost = body.get("estimatedCost")
+    if not item_name or not quantity or not est_cost:
+        raise HTTPException(status_code=400, detail="itemName, quantity and estimatedCost are required")
+
+    with get_db() as conn:
+        teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
+
+        rid = gen_id()
+        conn.execute(
+            'INSERT INTO "ResourceRequisition" ("id", "teacherId", "itemName", "quantity", "estimatedCost", "status", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (rid, teacher["id"], item_name, int(quantity), float(est_cost), "PENDING", now_ms()),
+        )
+        req_rec = fetch_one(conn, 'SELECT * FROM "ResourceRequisition" WHERE "id" = ?', (rid,))
+        return {"success": True, "requisition": req_rec}
+
+
+@router.patch("/api/logistics/requisitions/{req_id}")
+def update_requisition_status(req_id: str, body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can update status")
+
+    status = body.get("status")
+    if status not in ("APPROVED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Invalid status parameter")
+
+    with get_db() as conn:
+        conn.execute('UPDATE "ResourceRequisition" SET "status" = ? WHERE "id" = ?', (status, req_id))
+        rec = fetch_one(conn, 'SELECT * FROM "ResourceRequisition" WHERE "id" = ?', (req_id,))
+        if not rec:
+            raise HTTPException(status_code=404, detail="Requisition not found")
+        return {"success": True, "requisition": rec}
+
+
+# --- Faculty Development Credits ---
+@router.get("/api/faculty/development/{teacher_id}")
+def get_development_credits(teacher_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        courses = fetch_all(conn, 'SELECT * FROM "ProfessionalDevelopment" WHERE "teacherId" = ?', (teacher_id,))
+        total_credits = sum(c["creditsEarned"] for c in courses)
+        return {"courses": courses, "totalCredits": total_credits}
+
+
+@router.post("/api/faculty/development")
+def add_development_credit(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "TEACHER":
+        raise HTTPException(status_code=403, detail="Only teachers can log credentials")
+
+    title = body.get("courseTitle")
+    credits_earned = body.get("creditsEarned")
+    completion_date = body.get("completionDate")
+    if not title or not credits_earned or not completion_date:
+        raise HTTPException(status_code=400, detail="courseTitle, creditsEarned, and completionDate are required")
+
+    with get_db() as conn:
+        teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
+
+        cid = gen_id()
+        conn.execute(
+            'INSERT INTO "ProfessionalDevelopment" ("id", "teacherId", "courseTitle", "creditsEarned", "completionDate", "status") VALUES (?, ?, ?, ?, ?, ?)',
+            (cid, teacher["id"], title, int(credits_earned), parse_date_to_ms(completion_date), body.get("status") or "COMPLETED"),
+        )
+        course = fetch_one(conn, 'SELECT * FROM "ProfessionalDevelopment" WHERE "id" = ?', (cid,))
+        return {"success": True, "course": course}
+
+
+# --- Dynamic RBAC Matrix ---
+@router.get("/api/security/rbac")
+def get_rbac_policies(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        policies = fetch_all(conn, 'SELECT * FROM "RbacPolicy"')
+        if not policies:
+            defaults = [
+                ("ADMIN", "ACADEMICS", 1, 1),
+                ("ADMIN", "FINANCE", 1, 1),
+                ("ADMIN", "OPERATIONS", 1, 1),
+                ("ADMIN", "HEALTH", 1, 1),
+                ("TEACHER", "ACADEMICS", 1, 1),
+                ("TEACHER", "FINANCE", 1, 0),
+                ("TEACHER", "OPERATIONS", 1, 0),
+                ("TEACHER", "HEALTH", 1, 0),
+                ("STUDENT", "ACADEMICS", 1, 0),
+                ("STUDENT", "FINANCE", 0, 0),
+                ("STUDENT", "OPERATIONS", 0, 0),
+                ("STUDENT", "HEALTH", 1, 0),
+                ("PARENT", "ACADEMICS", 1, 0),
+                ("PARENT", "FINANCE", 1, 0),
+                ("PARENT", "OPERATIONS", 0, 0),
+                ("PARENT", "HEALTH", 1, 0),
+            ]
+            for role, resource, cr, cw in defaults:
+                conn.execute(
+                    'INSERT INTO "RbacPolicy" ("id", "role", "resource", "canRead", "canWrite") VALUES (?, ?, ?, ?, ?)',
+                    (gen_id(), role, resource, cr, cw),
+                )
+            policies = fetch_all(conn, 'SELECT * FROM "RbacPolicy"')
+        return policies
+
+
+@router.post("/api/security/rbac")
+def update_rbac_policies(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can update access control rules")
+
+    policies = body.get("policies")
+    if not isinstance(policies, list):
+        raise HTTPException(status_code=400, detail="policies array is required")
+
+    with get_db() as conn:
+        for p in policies:
+            conn.execute(
+                'UPDATE "RbacPolicy" SET "canRead" = ?, "canWrite" = ? WHERE "id" = ?',
+                (1 if p.get("canRead") else 0, 1 if p.get("canWrite") else 0, p["id"]),
+            )
+        updated = fetch_all(conn, 'SELECT * FROM "RbacPolicy"')
+        return {"success": True, "policies": updated}
