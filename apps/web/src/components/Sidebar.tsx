@@ -10,6 +10,7 @@ interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   onLogout: () => void;
+  onOpenEnterpriseSuite?: () => void;
 }
 
 // Complete 200+ features directory list categorized by domain
@@ -225,7 +226,7 @@ const ecosystemApps = [
   { name: 'Volunteer PTA coordinators list', icon: '👥', cat: 'HR' }
 ];
 
-export function Sidebar({ user, activeTab, setActiveTab, onLogout }: SidebarProps) {
+export function Sidebar({ user, activeTab, setActiveTab, onLogout, onOpenEnterpriseSuite }: SidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showDirectory, setShowDirectory] = useState(false);
   const [selectedEcosystemApp, setSelectedEcosystemApp] = useState<{ name: string; icon: string; cat: string } | null>(null);
@@ -329,6 +330,21 @@ export function Sidebar({ user, activeTab, setActiveTab, onLogout }: SidebarProp
             <span>{item.label}</span>
           </a>
         ))}
+
+        {/* Enterprise Suite 64-Pages Launcher */}
+        {onOpenEnterpriseSuite && (
+          <button
+            className="sidebar-item"
+            style={{ background: 'none', border: 'none', width: '100%', textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+            onClick={onOpenEnterpriseSuite}
+          >
+            <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+              <span>🚀</span>
+              <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Enterprise Suite</span>
+            </div>
+            <span style={{ fontSize: '0.65rem', background: 'var(--success-glow)', color: 'var(--success)', padding: '0.1rem 0.35rem', borderRadius: '4px' }}>64P LIVE</span>
+          </button>
+        )}
 
         {/* Collapsing ecosystem trigger */}
         <button

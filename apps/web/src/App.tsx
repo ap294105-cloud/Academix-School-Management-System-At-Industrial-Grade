@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
+import { EnterpriseSuiteModal } from './components/EnterpriseSuiteModal';
 import { Login } from './pages/Login';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { TeacherDashboard } from './pages/TeacherDashboard';
@@ -60,6 +61,7 @@ function App() {
   // UX Options
   const [isLightTheme, setIsLightTheme] = useState(false);
   const [language, setLanguage] = useState<'EN' | 'ES' | 'FR' | 'DE'>('EN');
+  const [isEnterpriseSuiteOpen, setIsEnterpriseSuiteOpen] = useState(false);
 
   // AI Chatbot State
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -242,11 +244,34 @@ function App() {
 
   return (
     <div className="layout-wrapper">
-      <Sidebar user={user} activeTab={activeTab} setActiveTab={setActiveTab} onLogout={handleLogout} />
+      <Sidebar
+        user={user}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onLogout={handleLogout}
+        onOpenEnterpriseSuite={() => setIsEnterpriseSuiteOpen(true)}
+      />
 
       <main className="main-content">
         {/* Top Navbar HUD */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '1.25rem', marginBottom: '2.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '1rem', marginBottom: '2.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1.25rem' }}>
+          
+          {/* Enterprise Suite 64-Pages Roadmap Launcher */}
+          <button
+            className="btn btn-primary"
+            style={{
+              padding: '0.45rem 0.95rem',
+              fontSize: '0.8rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              boxShadow: '0 0 15px var(--primary-glow)',
+              fontWeight: 600,
+            }}
+            onClick={() => setIsEnterpriseSuiteOpen(true)}
+          >
+            <span>🚀</span> Enterprise Suite (64-Pages Live Hub)
+          </button>
           
           {/* Accessibility UX controls */}
           <button 
@@ -353,6 +378,12 @@ function App() {
         )}
       </div>
       
+      <EnterpriseSuiteModal
+        isOpen={isEnterpriseSuiteOpen}
+        onClose={() => setIsEnterpriseSuiteOpen(false)}
+        userRole={user?.role}
+      />
+
       <style>{`
         .notif-center-trigger:hover .notif-dropdown {
           display: block !important;
