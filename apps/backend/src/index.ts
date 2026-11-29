@@ -107,6 +107,14 @@ app.use(cors({ origin: '*' }));
 app.use(express.json());
 
 // Public Routes
+app.get('/api/health', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ok', database: 'connected' });
+  } catch (error: any) {
+    res.status(500).json({ status: 'error', error: error.message });
+  }
+});
 app.post('/api/auth/login', login);
 app.post('/api/finance/procurement/quote', submitProcurementQuote); // public quote bidding
 
@@ -236,7 +244,7 @@ app.post('/api/notifications/:id/read', authenticate, async (req: any, res) => {
   }
 });
 
-if (process.env.NODE_ENV !== 'production') {
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
   app.listen(PORT, () => {
     console.log(`[SMS-BACKEND] Server listening on http://localhost:${PORT}`);
   });

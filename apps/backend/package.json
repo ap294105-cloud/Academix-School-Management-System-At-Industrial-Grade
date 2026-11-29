@@ -4,8 +4,10 @@
   "private": true,
   "main": "src/index.ts",
   "scripts": {
+    "postinstall": "prisma generate",
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "npx prisma generate && tsc",
+    "vercel-build": "npx prisma generate",
     "db:setup": "npx prisma generate && npx prisma db push && ts-node src/utils/seed.ts"
   },
   "dependencies": {

@@ -10,8 +10,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (loginEmail: string, loginPassword: string) => {
     setError('');
     setLoading(true);
 
@@ -19,43 +18,40 @@ export function Login({ onLoginSuccess }: LoginProps) {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
 
-      const data = await response.json();
+      const rawText = await response.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        throw new Error(
+          `Server error (${response.status}): Backend returned an invalid response. Please check that the API server is running properly.`
+        );
+      }
 
       if (!response.ok) {
-        throw new Error(data.error || 'Authentication failed');
+        throw new Error(data?.error || `Authentication failed (${response.status})`);
       }
 
       onLoginSuccess(data.token, data.user);
     } catch (err: any) {
-      setError(err.message);
+      setError(err.message || 'Unable to connect to authentication service');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performLogin(email, password);
+  };
+
   const triggerQuickLogin = (roleEmail: string, rolePass: string) => {
     setEmail(roleEmail);
     setPassword(rolePass);
-    // Submit login quickly
-    setError('');
-    setLoading(true);
-    fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: roleEmail, password: rolePass }),
-    })
-      .then((res) => {
-        if (!res.ok) return res.json().then((d) => { throw new Error(d.error); });
-        return res.json();
-      })
-      .then((data) => {
-        onLoginSuccess(data.token, data.user);
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    performLogin(roleEmail, rolePass);
   };
 
   return (
