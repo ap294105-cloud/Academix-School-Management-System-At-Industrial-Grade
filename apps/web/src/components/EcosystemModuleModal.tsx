@@ -10,8 +10,6 @@ interface EcosystemModuleModalProps {
 }
 
 export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps) {
-  if (!app) return null;
-
   const [activeTab, setActiveTab] = useState<'overview' | 'records' | 'create' | 'terminal'>('overview');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -30,15 +28,18 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
   // Simulated live terminal stream
   const [terminalLogs, setTerminalLogs] = useState<string[]>([
     `[${new Date().toLocaleTimeString()}] Handshake initialized with EduOS telemetry daemon`,
-    `[${new Date().toLocaleTimeString()}] Subscribed to event bus for module: "${app.name}"`,
+    `[${new Date().toLocaleTimeString()}] Subscribed to event bus for module: "${app?.name ?? ''}"`,
     `[${new Date().toLocaleTimeString()}] Cryptographic verification: SHA-256 state hash verified`,
   ]);
 
   useEffect(() => {
-    fetchModuleData();
-  }, [app.name]);
+    if (app) {
+      fetchModuleData();
+    }
+  }, [app?.name, app?.cat]);
 
   const fetchModuleData = async () => {
+    if (!app) return;
     try {
       setLoading(true);
       const token = localStorage.getItem('token') || '';
@@ -62,6 +63,7 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
   };
 
   const handleExecuteAction = async (actionId: string, actionLabel: string) => {
+    if (!app) return;
     try {
       setExecuting(true);
       setActionMsg(null);
@@ -97,7 +99,7 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
 
   const handleCreateRecord = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTarget.trim()) return;
+    if (!app || !formTarget.trim()) return;
 
     try {
       setFormSubmitting(true);
@@ -152,6 +154,8 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
       r.status?.toLowerCase().includes(q)
     );
   }) || [];
+
+  if (!app) return null;
 
   return (
     <div

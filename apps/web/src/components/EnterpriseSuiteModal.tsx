@@ -7,8 +7,6 @@ interface EnterpriseSuiteModalProps {
 }
 
 export function EnterpriseSuiteModal({ isOpen, onClose, userRole = 'ADMIN' }: EnterpriseSuiteModalProps) {
-  if (!isOpen) return null;
-
   const [activeFeature, setActiveFeature] = useState<
     'curriculum' | 'proctor' | 'stripe' | 'fleet' | 'webrtc' | 'clinic'
   >('curriculum');
@@ -103,7 +101,7 @@ export function EnterpriseSuiteModal({ isOpen, onClose, userRole = 'ADMIN' }: En
 
   // Canvas facial landmark wireframe animation for anti-cheat
   useEffect(() => {
-    if (!proctorActive) return;
+    if (!isOpen || !proctorActive) return;
     const canvas = videoCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -165,7 +163,7 @@ export function EnterpriseSuiteModal({ isOpen, onClose, userRole = 'ADMIN' }: En
       cancelAnimationFrame(animId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [proctorActive, examSubmitted]);
+  }, [isOpen, proctorActive, examSubmitted]);
 
   // ==========================================
   // 3. STRIPE CHECKOUT & RECEIPT STATES
@@ -240,6 +238,8 @@ export function EnterpriseSuiteModal({ isOpen, onClose, userRole = 'ADMIN' }: En
   ]);
   const [counselorMsg, setCounselorMsg] = useState('');
   const [counselorBooked, setCounselorBooked] = useState(false);
+
+  if (!isOpen) return null;
 
   return (
     <div
