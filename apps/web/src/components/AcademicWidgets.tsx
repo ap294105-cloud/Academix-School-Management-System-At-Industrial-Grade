@@ -216,7 +216,7 @@ export function PlagiarismScannerWidget({ token }: WidgetProps) {
 
 // --- 4. Library checkout simulator ---
 export function LibraryCheckoutWidget({ token }: WidgetProps) {
-  const [barcode, setBarcode] = useState('BK-CALC-101');
+  const [bookId, setBookId] = useState('');
   const [books, setBooks] = useState<any[]>([]);
   const [checkoutMsg, setCheckoutMsg] = useState('');
   const [checkingOut, setCheckingOut] = useState(false);
@@ -227,15 +227,13 @@ export function LibraryCheckoutWidget({ token }: WidgetProps) {
 
   const fetchBooks = async () => {
     try {
-      await fetch('/api/academics/subjects', { // fetch catalog
+      const res = await fetch('/api/library/books', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      // Mock books list since subjects list isn't library, but let's hardcode static catalog for simulation
-      setBooks([
-        { title: 'Calculus & Analysis', barcode: 'BK-CALC-101', qty: 5 },
-        { title: 'Fundamentals of Physics', barcode: 'BK-PHYS-202', qty: 3 },
-        { title: 'Biology Foundations', barcode: 'BK-BIO-303', qty: 4 },
-      ]);
+      const data = await res.json();
+      const list = data.books || [];
+      setBooks(list);
+      if (list.length > 0) setBookId(prev => prev || list[0].id);
     } catch (err) {
       console.error(err);
     }
@@ -243,20 +241,23 @@ export function LibraryCheckoutWidget({ token }: WidgetProps) {
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!bookId) return;
     setCheckingOut(true);
     setCheckoutMsg('');
     try {
-      const res = await fetch('/api/academic/library/checkout', {
+      const res = await fetch('/api/library/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ barcode })
+        body: JSON.stringify({ bookId })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed');
-      setCheckoutMsg(`✅ Book checked out: "${data.book.title}". Return date: 2 weeks.`);
+      const title = books.find(b => b.id === bookId)?.title || 'Book';
+      setCheckoutMsg(`✅ Book checked out: "${title}". Return date: 2 weeks.`);
+      fetchBooks();
     } catch (err: any) {
       setCheckoutMsg(`❌ Error: ${err.message}`);
     } finally {
@@ -270,9 +271,9 @@ export function LibraryCheckoutWidget({ token }: WidgetProps) {
       <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>Enter book barcode scan reference to assign to account.</p>
 
       <form onSubmit={handleCheckout} style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-        <select className="form-control" style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem' }} value={barcode} onChange={(e) => setBarcode(e.target.value)}>
+        <select className="form-control" style={{ padding: '0.4rem 0.75rem', fontSize: '0.85rem' }} value={bookId} onChange={(e) => setBookId(e.target.value)}>
           {books.map(b => (
-            <option key={b.barcode} value={b.barcode}>{b.title} ({b.barcode})</option>
+            <option key={b.id} value={b.id}>{b.title} ({b.barcode})</option>
           ))}
         </select>
         <button type="submit" className="btn btn-primary" style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} disabled={checkingOut}>
