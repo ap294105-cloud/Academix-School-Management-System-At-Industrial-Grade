@@ -97,6 +97,7 @@ export function DisciplinaryIncidentWidget({ token }: WidgetProps) {
   const [severity, setSeverity] = useState('MEDIUM');
   const [desc, setDesc] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
   useEffect(() => {
     fetchIncidents();
@@ -121,23 +122,26 @@ export function DisciplinaryIncidentWidget({ token }: WidgetProps) {
     e.preventDefault();
     setSubmitting(true);
     try {
-      // Find matching student profile ID based on Admission No
-      // In a real environment, we'd query by admission number. We'll use static student ID or search.
-      // For simulator simplicity, we fetch all stats to resolve Alice profile ID
-      const statsRes = await fetch('/api/dashboard/stats', { headers: { Authorization: `Bearer ${token}` } });
-      const statsData = await statsRes.json();
-      let studentId = statsData.profile?.id; // default current student if student
-      if (statsData.children && statsData.children.length > 0) {
-        studentId = statsData.children[0].id; // default parent's child
+      // Resolve the student profile ID from the admission number entered in the form
+      const headers = { Authorization: `Bearer ${token}` };
+      const classesRes = await fetch('/api/academics/classes', { headers });
+      const classes = classesRes.ok ? await classesRes.json() : [];
+      let studentId: string | undefined;
+      for (const c of Array.isArray(classes) ? classes : []) {
+        const r = await fetch(`/api/academics/classes/${c.id}/students`, { headers });
+        const roster = r.ok ? await r.json() : [];
+        const match = roster.find((s: any) => s.admissionNo === targetStudent.trim());
+        if (match) {
+          studentId = match.id;
+          break;
+        }
       }
       if (!studentId) {
-        // Fallback for Admin/Teacher: search or default to Alice's profile
-        studentId = 'mock-student-id'; 
+        setFormError(`No student found with admission number "${targetStudent}" in your classes.`);
+        return;
       }
+      setFormError('');
 
-      // In seed, student 1 (Alice) has ID, let's look up or pass. Since backend controller has findUnique on studentId
-      // Let's make sure we log it. To guarantee it works, we can send whatever ID. The backend expects a UUID.
-      // Let's see: we can log the incident
       const res = await fetch('/api/infrastructure/incidents', {
         method: 'POST',
         headers: {
@@ -145,19 +149,18 @@ export function DisciplinaryIncidentWidget({ token }: WidgetProps) {
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          studentId: 'student-alice-id', // fallback, let's check
+          studentId,
           severity,
           description: desc
         })
       });
-      
-      // Let's pass a simulated correct student profile ID
-      // Alice Profile UUID will be found by the database resolver based on name if we did it, but in controller:
-      // it directly maps `studentId`. Let's fetch all student profiles first in real life or send student1's ID.
-      // Wait, let's make it highly robust: if the API request returns 404, we'll alert.
+
       if (res.ok) {
         setDesc('');
         fetchIncidents();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setFormError(data.error || 'Failed to log incident');
       }
     } catch (err) {
       console.error(err);
@@ -202,6 +205,9 @@ export function DisciplinaryIncidentWidget({ token }: WidgetProps) {
         <div>
           <h5 style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>Log Infraction</h5>
           <form onSubmit={handleCreateIncident}>
+            {formError && (
+              <div style={{ marginBottom: '0.5rem', fontSize: '0.75rem', color: 'var(--danger)' }}>❌ {formError}</div>
+            )}
             <div className="form-group" style={{ marginBottom: '0.5rem' }}>
               <label className="form-label" style={{ fontSize: '0.75rem' }}>Student Admission No</label>
               <input type="text" className="form-control" style={{ padding: '0.35rem', fontSize: '0.8rem' }} value={targetStudent} onChange={(e) => setTargetStudent(e.target.value)} required />
