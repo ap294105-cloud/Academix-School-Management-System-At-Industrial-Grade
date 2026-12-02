@@ -121,7 +121,10 @@ export function StudentDashboard({ token }: StudentDashboardProps) {
   const profile = data?.profile || {};
   const stats = data?.stats || {};
   const marks = data?.marks || [];
-  const invoices = data?.invoices || [];
+  const invoices = data?.feeInvoices || [];
+  const outstandingFees = invoices
+    .filter((i: any) => i.status !== 'PAID')
+    .reduce((sum: number, i: any) => sum + (i.amount || 0), 0);
   const badges = data?.badges || [];
 
   return (
@@ -133,7 +136,7 @@ export function StudentDashboard({ token }: StudentDashboardProps) {
           </div>
           <div className="dashboard-title-group">
             <h1>{lang === 'EN' ? 'My Desk' : lang === 'ES' ? 'Mi Escritorio' : 'Mon Bureau'}</h1>
-            <p>Admission: {profile.admissionNo} — Class: {profile.class?.name || 'Assigned Class'}</p>
+            <p>Admission: {profile.admissionNo} — Class: {profile.class || 'Unassigned'}</p>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -197,8 +200,8 @@ export function StudentDashboard({ token }: StudentDashboardProps) {
                 <span>Outstanding Dues</span>
                 <span className="stat-icon">💳</span>
               </div>
-              <div className="stat-value" style={{ color: stats.outstandingFees > 0 ? 'var(--danger)' : 'var(--success)' }}>
-                ${stats.outstandingFees}
+              <div className="stat-value" style={{ color: outstandingFees > 0 ? 'var(--danger)' : 'var(--success)' }}>
+                ${outstandingFees}
               </div>
               <div className="stat-footer">
                 <span>📄 Current Term Invoices</span>
@@ -363,7 +366,7 @@ export function StudentDashboard({ token }: StudentDashboardProps) {
                       const rate = Math.round((m.score / m.maxScore) * 100);
                       return (
                         <tr key={m.id}>
-                          <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{m.subject.name}</td>
+                          <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{m.subject?.name || 'Unknown'}</td>
                           <td><span className="badge badge-warning" style={{ fontSize: '0.75rem' }}>{m.examType}</span></td>
                           <td style={{ fontWeight: 600 }}>{m.score} / {m.maxScore}</td>
                           <td style={{ fontWeight: 700, color: rate >= 85 ? 'var(--success)' : 'var(--text-primary)' }}>{rate}%</td>
