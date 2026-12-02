@@ -41,7 +41,7 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
   const fetchModuleData = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || '';
+      const token = localStorage.getItem('sms_token') || '';
       const res = await fetch(`/api/ecosystem/module-data?name=${encodeURIComponent(app.name)}&category=${encodeURIComponent(app.cat)}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -65,7 +65,7 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
     try {
       setExecuting(true);
       setActionMsg(null);
-      const token = localStorage.getItem('token') || '';
+      const token = localStorage.getItem('sms_token') || '';
       const res = await fetch('/api/ecosystem/action', {
         method: 'POST',
         headers: {
@@ -101,7 +101,7 @@ export function EcosystemModuleModal({ app, onClose }: EcosystemModuleModalProps
 
     try {
       setFormSubmitting(true);
-      const token = localStorage.getItem('token') || '';
+      const token = localStorage.getItem('sms_token') || '';
       const res = await fetch('/api/ecosystem/create-record', {
         method: 'POST',
         headers: {
