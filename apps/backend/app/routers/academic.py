@@ -1,4 +1,5 @@
 import json
+import math
 import random
 import re
 from typing import Any, Dict, List
@@ -71,6 +72,11 @@ def mark_attendance(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Dep
     if not class_id or not date_str or not isinstance(records, list):
         raise HTTPException(status_code=400, detail="Missing parameters")
 
+    valid_statuses = {"PRESENT", "ABSENT", "LATE", "EXCUSED"}
+    for rec in records:
+        if not isinstance(rec, dict) or not rec.get("studentId") or rec.get("status") not in valid_statuses:
+            raise HTTPException(status_code=400, detail="Each attendance record requires studentId and valid status")
+
     date_ms = parse_date_to_ms(date_str)
 
     with get_db() as conn:
@@ -86,11 +92,12 @@ def mark_attendance(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Dep
                 if student and student.get("parentId"):
                     parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
                     if parent:
+                        student_name = (student.get("user") or {}).get("name") or "Student"
                         create_notification(
                             conn,
                             parent["userId"],
                             "Attendance Alert: Absent",
-                            f"{student['user']['name']} was marked ABSENT today ({date_str}).",
+                            f"{student_name} was marked ABSENT today ({date_str}).",
                         )
 
         log_audit(
@@ -110,14 +117,23 @@ def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
     score = body.get("score")
     max_score = body.get("maxScore")
 
-    if not student_id or not subject_id or not exam_type or score is None or not max_score:
+    if not student_id or not subject_id or not exam_type or score is None or max_score is None:
         raise HTTPException(status_code=400, detail="Missing parameters")
+
+    try:
+        score_val = float(score)
+        max_score_val = float(max_score)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="score and maxScore must be numeric")
+
+    if not math.isfinite(score_val) or not math.isfinite(max_score_val) or max_score_val <= 0 or score_val < 0 or score_val > max_score_val:
+        raise HTTPException(status_code=400, detail="score must be between 0 and maxScore, and maxScore must be positive")
 
     mark_id = gen_id()
     with get_db() as conn:
         conn.execute(
             'INSERT INTO "Mark" ("id", "studentId", "subjectId", "examType", "score", "maxScore", "date") VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (mark_id, student_id, subject_id, exam_type, float(score), float(max_score), now_ms()),
+            (mark_id, student_id, subject_id, exam_type, score_val, max_score_val, now_ms()),
         )
         mark = fetch_one(conn, 'SELECT * FROM "Mark" WHERE "id" = ?', (mark_id,))
         student = get_student_with_user(conn, student_id)
@@ -127,11 +143,12 @@ def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
 
         subj_name = subject["name"] if subject else "Subject"
         if student:
+            student_name = (student.get("user") or {}).get("name") or "Student"
             create_notification(
                 conn,
                 student["userId"],
                 "New Score Posted",
-                f"Your score for {subj_name} ({exam_type}) has been uploaded: {score}/{max_score}.",
+                f"Your score for {subj_name} ({exam_type}) has been uploaded: {score_val}/{max_score_val}.",
             )
             if student.get("parentId"):
                 parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
@@ -140,14 +157,14 @@ def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
                         conn,
                         parent["userId"],
                         "Child Score Update",
-                        f"New score for {student['user']['name']} in {subj_name} ({exam_type}): {score}/{max_score}.",
+                        f"New score for {student_name} in {subj_name} ({exam_type}): {score_val}/{max_score_val}.",
                     )
 
             log_audit(
                 conn,
                 "SUBMIT_MARK",
                 user["email"],
-                f"Submitted score for student {student['user']['name']}: {score}/{max_score} in {subj_name}",
+                f"Submitted score for student {student_name}: {score_val}/{max_score_val} in {subj_name}",
             )
 
         return mark
