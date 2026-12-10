@@ -309,7 +309,8 @@ def get_academic_leaderboard():
         ]
         result = []
         for idx, st in enumerate(students):
-            score = round(st.get("avg_score") or (96.5 - idx * 3.4), 1)
+            raw_avg = st.get("avg_score")
+            score = round(raw_avg if raw_avg is not None else max(0.0, 96.5 - idx * 3.4), 1)
             badge = badges[idx] if idx < len(badges) else "✨ Scholar"
             result.append({
                 "rank": idx + 1,
@@ -397,8 +398,12 @@ def create_quiz(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
     title = body.get("title")
     class_id = body.get("classId")
     questions = body.get("questions")
-    if not title or not class_id or not isinstance(questions, list):
-        raise HTTPException(status_code=400, detail="title, classId, and questions array are required")
+    if not title or not class_id or not isinstance(questions, list) or len(questions) == 0:
+        raise HTTPException(status_code=400, detail="title, classId, and non-empty questions array are required")
+
+    for q in questions:
+        if not isinstance(q, dict) or not q.get("question") or not isinstance(q.get("options"), list) or q.get("answer") is None:
+            raise HTTPException(status_code=400, detail="Each question requires question text, options list, and answer")
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
@@ -426,7 +431,7 @@ def submit_quiz_answers(quiz_id: str, body: Dict[str, Any] = Body(...), user: Di
         raise HTTPException(status_code=403, detail="Only students can submit answers")
 
     submissions = body.get("submissions")
-    if not submissions:
+    if not isinstance(submissions, dict) or not submissions:
         raise HTTPException(status_code=400, detail="submissions answers object is required")
 
     with get_db() as conn:
