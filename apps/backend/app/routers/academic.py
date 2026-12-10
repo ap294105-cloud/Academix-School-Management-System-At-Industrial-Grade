@@ -493,10 +493,9 @@ def checkout_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depen
         book = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (book_id,))
         if not book:
             raise HTTPException(status_code=404, detail="Book not found")
-        if book["quantity"] <= 0:
+        cur = conn.execute('UPDATE "Book" SET "quantity" = "quantity" - 1 WHERE "id" = ? AND "quantity" > 0', (book_id,))
+        if cur.rowcount == 0:
             raise HTTPException(status_code=400, detail="Copy not available currently")
-
-        conn.execute('UPDATE "Book" SET "quantity" = ? WHERE "id" = ?', (book["quantity"] - 1, book_id))
         cid = gen_id()
         conn.execute(
             'INSERT INTO "BookCheckout" ("id", "bookId", "studentId", "checkoutDate", "status") VALUES (?, ?, ?, ?, ?)',
@@ -516,14 +515,19 @@ def return_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
         raise HTTPException(status_code=400, detail="checkoutId is required")
 
     with get_db() as conn:
+        student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
         log = fetch_one(conn, 'SELECT * FROM "BookCheckout" WHERE "id" = ?', (checkout_id,))
         if not log:
             raise HTTPException(status_code=404, detail="Checkout log not found")
+        if log["studentId"] != student["id"]:
+            raise HTTPException(status_code=403, detail="Forbidden: Cannot return another student's book")
+        if log.get("status") != "ACTIVE":
+            raise HTTPException(status_code=400, detail="Book has already been returned")
 
-        book = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (log["bookId"],))
-        if book:
-            conn.execute('UPDATE "Book" SET "quantity" = ? WHERE "id" = ?', (book["quantity"] + 1, log["bookId"]))
-
+        conn.execute('UPDATE "Book" SET "quantity" = "quantity" + 1 WHERE "id" = ?', (log["bookId"],))
         conn.execute(
             'UPDATE "BookCheckout" SET "status" = \'RETURNED\', "returnDate" = ? WHERE "id" = ?',
             (now_ms(), checkout_id),
