@@ -1,4 +1,5 @@
 import json
+import math
 from typing import Any, Dict
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -103,8 +104,16 @@ def create_requisition(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
     item_name = body.get("itemName")
     quantity = body.get("quantity")
     est_cost = body.get("estimatedCost")
-    if not item_name or not quantity or not est_cost:
+    if not item_name or quantity is None or est_cost is None:
         raise HTTPException(status_code=400, detail="itemName, quantity and estimatedCost are required")
+
+    try:
+        qty_val = int(quantity)
+        cost_val = float(est_cost)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="quantity must be an integer and estimatedCost must be numeric")
+    if qty_val <= 0 or not math.isfinite(cost_val) or cost_val <= 0:
+        raise HTTPException(status_code=400, detail="quantity and estimatedCost must be positive")
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
@@ -114,7 +123,7 @@ def create_requisition(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
         rid = gen_id()
         conn.execute(
             'INSERT INTO "ResourceRequisition" ("id", "teacherId", "itemName", "quantity", "estimatedCost", "status", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (rid, teacher["id"], item_name, int(quantity), float(est_cost), "PENDING", now_ms()),
+            (rid, teacher["id"], item_name, qty_val, cost_val, "PENDING", now_ms()),
         )
         req_rec = fetch_one(conn, 'SELECT * FROM "ResourceRequisition" WHERE "id" = ?', (rid,))
         return {"success": True, "requisition": req_rec}
@@ -162,8 +171,15 @@ def add_development_credit(body: Dict[str, Any] = Body(...), user: Dict[str, Any
     title = body.get("courseTitle")
     credits_earned = body.get("creditsEarned")
     completion_date = body.get("completionDate")
-    if not title or not credits_earned or not completion_date:
+    if not title or credits_earned is None or not completion_date:
         raise HTTPException(status_code=400, detail="courseTitle, creditsEarned, and completionDate are required")
+
+    try:
+        credits_val = int(credits_earned)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="creditsEarned must be an integer")
+    if credits_val <= 0:
+        raise HTTPException(status_code=400, detail="creditsEarned must be positive")
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
@@ -173,7 +189,7 @@ def add_development_credit(body: Dict[str, Any] = Body(...), user: Dict[str, Any
         cid = gen_id()
         conn.execute(
             'INSERT INTO "ProfessionalDevelopment" ("id", "teacherId", "courseTitle", "creditsEarned", "completionDate", "status") VALUES (?, ?, ?, ?, ?, ?)',
-            (cid, teacher["id"], title, int(credits_earned), parse_date_to_ms(completion_date), body.get("status") or "COMPLETED"),
+            (cid, teacher["id"], title, credits_val, parse_date_to_ms(completion_date), body.get("status") or "COMPLETED"),
         )
         course = fetch_one(conn, 'SELECT * FROM "ProfessionalDevelopment" WHERE "id" = ?', (cid,))
         return {"success": True, "course": course}
@@ -220,6 +236,10 @@ def update_rbac_policies(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
     policies = body.get("policies")
     if not isinstance(policies, list):
         raise HTTPException(status_code=400, detail="policies array is required")
+
+    for p in policies:
+        if not isinstance(p, dict) or not p.get("id"):
+            raise HTTPException(status_code=400, detail="Each policy entry must be an object with an id")
 
     with get_db() as conn:
         for p in policies:
