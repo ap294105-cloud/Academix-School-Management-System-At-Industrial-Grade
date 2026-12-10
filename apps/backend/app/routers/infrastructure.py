@@ -1,5 +1,6 @@
 import math
 import random
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -152,6 +153,8 @@ def update_incident_status(incident_id: str, body: Dict[str, Any] = Body(...), u
 
     status = body.get("status")
     action_taken = body.get("actionTaken")
+    if status not in ("PENDING", "RESOLVED", "ESCALATED", "DISMISSED"):
+        raise HTTPException(status_code=400, detail="Invalid incident status")
     with get_db() as conn:
         conn.execute(
             'UPDATE "DisciplinaryIncident" SET "status" = ?, "actionTaken" = ? WHERE "id" = ?',
@@ -166,16 +169,18 @@ def update_incident_status(incident_id: str, body: Dict[str, Any] = Body(...), u
         if status == "ESCALATED" and student and student.get("parentId"):
             parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
             if parent:
+                student_name = (student.get("user") or {}).get("name") or "Student"
                 create_notification(
                     conn,
                     parent["userId"],
                     "Disciplinary Escalation Notification",
-                    f"Official review meeting requested for student {student['user']['name']}.",
+                    f"Official review meeting requested for student {student_name}.",
                 )
         return incident
 
 
 # Persistent smart relay switches for campus automation
+_iot_lock = threading.Lock()
 IOT_RELAY_STATES = {
     "hvac_main_quad": True,
     "solar_inverter_bank": True,
@@ -192,17 +197,20 @@ def get_iot_meters():
     hour_fraction = now.hour + (now.minute / 60.0)
     cycle = math.sin((hour_fraction - 6) * math.pi / 12)
 
-    base_kwh = 110.0 + max(0.0, cycle) * 35.0 + (5.0 if IOT_RELAY_STATES["hvac_main_quad"] else -15.0)
+    with _iot_lock:
+        relays_snapshot = dict(IOT_RELAY_STATES)
+
+    base_kwh = 110.0 + max(0.0, cycle) * 35.0 + (5.0 if relays_snapshot["hvac_main_quad"] else -15.0)
     base_water = 380.0 + max(0.0, cycle) * 120.0
     solar_generation = max(0.0, cycle * 42.5) if (7 <= now.hour <= 18) else 0.0
-    server_temp = 19.4 + (0.8 if not IOT_RELAY_STATES["server_rack_ac_aux"] else 0.0)
+    server_temp = 19.4 + (0.8 if not relays_snapshot["server_rack_ac_aux"] else 0.0)
 
     return {
         "electricityKWh": round(base_kwh, 1),
         "waterLitres": round(base_water, 1),
         "solarKWh": round(solar_generation, 1),
         "serverTempC": round(server_temp, 1),
-        "relays": IOT_RELAY_STATES,
+        "relays": relays_snapshot,
         "gridStatus": "ONLINE_STABLE",
         "powerFactor": 0.98,
         "lastUpdated": now.strftime("%H:%M:%S UTC"),
@@ -223,16 +231,20 @@ def toggle_iot_relay(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = De
     state = body.get("state")
     if relay_id not in IOT_RELAY_STATES:
         raise HTTPException(status_code=400, detail=f"Unknown relay device '{relay_id}'")
+    if not isinstance(state, bool):
+        raise HTTPException(status_code=400, detail="Relay state must be a boolean")
 
-    IOT_RELAY_STATES[relay_id] = bool(state)
+    with _iot_lock:
+        IOT_RELAY_STATES[relay_id] = state
+        new_state = IOT_RELAY_STATES[relay_id]
     with get_db() as conn:
-        log_audit(conn, "IOT_RELAY_TOGGLE", user["email"], f"Toggled IoT relay '{relay_id}' to {state}")
+        log_audit(conn, "IOT_RELAY_TOGGLE", user["email"], f"Toggled IoT relay '{relay_id}' to {new_state}")
 
     return {
         "success": True,
         "relayId": relay_id,
-        "newState": IOT_RELAY_STATES[relay_id],
-        "message": f"Hardware relay '{relay_id}' switched to {'ENGAGED' if state else 'DISENGAGED'}.",
+        "newState": new_state,
+        "message": f"Hardware relay '{relay_id}' switched to {'ENGAGED' if new_state else 'DISENGAGED'}.",
     }
 
 
@@ -287,6 +299,10 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
         if not parent:
             raise HTTPException(status_code=404, detail="Parent not found")
 
+        student_check = fetch_one(conn, 'SELECT "parentId" FROM "StudentProfile" WHERE "id" = ?', (student_id,))
+        if not student_check or student_check.get("parentId") != parent["id"]:
+            raise HTTPException(status_code=403, detail="Forbidden: Cannot book a meeting for another family's student")
+
         conflict = fetch_one(
             conn,
             'SELECT "id" FROM "ParentTeacherMeeting" WHERE "teacherId" = ? AND "date" = ? AND "timeSlot" = ? AND "status" = \'BOOKED\'',
@@ -310,11 +326,12 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
         meeting["student"] = student
 
         if teacher and student:
+            student_name = (student.get("user") or {}).get("name") or "Student"
             create_notification(
                 conn,
                 teacher["userId"],
                 "New Conference Booked",
-                f"Meeting scheduled with parent of {student['user']['name']} on {date_str} at {time_slot}.",
+                f"Meeting scheduled with parent of {student_name} on {date_str} at {time_slot}.",
             )
         return meeting
 
