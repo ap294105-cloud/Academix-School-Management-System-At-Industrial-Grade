@@ -370,7 +370,7 @@ def get_announcements(user: Dict[str, Any] = Depends(get_current_user)):
                 (a["id"],),
             )
             for fb in fb_list:
-                fb["user"] = fetch_one(conn, 'SELECT * FROM "User" WHERE "id" = ?', (fb["userId"],))
+                fb["user"] = fetch_one(conn, 'SELECT "id", "email", "name", "role" FROM "User" WHERE "id" = ?', (fb["userId"],))
             a["feedback"] = fb_list
         return items
 
@@ -397,16 +397,20 @@ def create_announcement(body: Dict[str, Any] = Body(...), user: Dict[str, Any] =
 
 @router.post("/api/comms/announcements/{ann_id}/feedback")
 def post_announcement_feedback(ann_id: str, body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
-    comment = body.get("comment")
+    raw_comment = body.get("comment")
+    comment = raw_comment.strip() if isinstance(raw_comment, str) else ""
     if not comment:
         raise HTTPException(status_code=400, detail="comment content is required")
 
     fid = gen_id()
     with get_db() as conn:
+        ann = fetch_one(conn, 'SELECT "id" FROM "Announcement" WHERE "id" = ?', (ann_id,))
+        if not ann:
+            raise HTTPException(status_code=404, detail="Announcement not found")
         conn.execute(
             'INSERT INTO "AnnouncementFeedback" ("id", "announcementId", "userId", "comment", "createdAt") VALUES (?, ?, ?, ?, ?)',
             (fid, ann_id, user["id"], comment, now_ms()),
         )
         fb = fetch_one(conn, 'SELECT * FROM "AnnouncementFeedback" WHERE "id" = ?', (fid,))
-        fb["user"] = fetch_one(conn, 'SELECT * FROM "User" WHERE "id" = ?', (user["id"],))
+        fb["user"] = fetch_one(conn, 'SELECT "id", "email", "name", "role" FROM "User" WHERE "id" = ?', (user["id"],))
         return {"success": True, "feedback": fb}
