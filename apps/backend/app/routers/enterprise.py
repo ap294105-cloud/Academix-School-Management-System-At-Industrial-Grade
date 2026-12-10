@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -52,6 +53,11 @@ def create_leave_request(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
     if not start_date or not end_date or not reason:
         raise HTTPException(status_code=400, detail="Missing parameters")
 
+    start_ms = parse_date_to_ms(start_date)
+    end_ms = parse_date_to_ms(end_date)
+    if end_ms < start_ms:
+        raise HTTPException(status_code=400, detail="endDate cannot be earlier than startDate")
+
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
         if not teacher:
@@ -60,7 +66,7 @@ def create_leave_request(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
         lid = gen_id()
         conn.execute(
             'INSERT INTO "LeaveRequest" ("id", "teacherId", "startDate", "endDate", "reason", "status", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (lid, teacher["id"], parse_date_to_ms(start_date), parse_date_to_ms(end_date), reason, "PENDING", now_ms()),
+            (lid, teacher["id"], start_ms, end_ms, reason, "PENDING", now_ms()),
         )
 
         admins = fetch_all(conn, 'SELECT "id" FROM "User" WHERE "role" = \'ADMIN\'')
@@ -98,11 +104,12 @@ def update_leave_status(leave_id: str, body: Dict[str, Any] = Body(...), user: D
                 f"Leave Request: {status}",
                 f"Your leave request from {str(leave['startDate'])[:10]} to {str(leave['endDate'])[:10]} has been {status.lower()}.",
             )
+            teacher_name = (teacher.get("user") or {}).get("name") or "Teacher"
             log_audit(
                 conn,
                 "REVIEW_LEAVE",
                 user["email"],
-                f"Leave request for {teacher['user']['name']} was {status.lower()}",
+                f"Leave request for {teacher_name} was {status.lower()}",
             )
         return leave
 
@@ -229,8 +236,15 @@ def create_cafeteria_order(body: Dict[str, Any] = Body(...), user: Dict[str, Any
 
     item_names = body.get("itemNames")
     total_price = body.get("totalPrice")
-    if not item_names or not total_price:
+    if not item_names or total_price is None:
         raise HTTPException(status_code=400, detail="Missing parameters")
+
+    try:
+        price_val = float(total_price)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="totalPrice must be numeric")
+    if not math.isfinite(price_val) or price_val <= 0:
+        raise HTTPException(status_code=400, detail="totalPrice must be positive")
 
     with get_db() as conn:
         student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
@@ -240,7 +254,7 @@ def create_cafeteria_order(body: Dict[str, Any] = Body(...), user: Dict[str, Any
         oid = gen_id()
         conn.execute(
             'INSERT INTO "CafeteriaOrder" ("id", "studentId", "itemNames", "totalPrice", "orderDate", "status") VALUES (?, ?, ?, ?, ?, ?)',
-            (oid, student["id"], item_names, float(total_price), now_ms(), "ORDERED"),
+            (oid, student["id"], item_names, price_val, now_ms(), "ORDERED"),
         )
         return fetch_one(conn, 'SELECT * FROM "CafeteriaOrder" WHERE "id" = ?', (oid,))
 
@@ -269,14 +283,21 @@ def create_expense(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depe
     amount = body.get("amount")
     category = body.get("category")
     description = body.get("description")
-    if not amount or not category or not description:
+    if amount is None or not category or not description:
         raise HTTPException(status_code=400, detail="Missing parameters")
+
+    try:
+        amount_val = float(amount)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Expense amount must be numeric")
+    if not math.isfinite(amount_val) or amount_val <= 0:
+        raise HTTPException(status_code=400, detail="Expense amount must be positive")
 
     eid = gen_id()
     with get_db() as conn:
         conn.execute(
             'INSERT INTO "Expense" ("id", "amount", "category", "description", "date") VALUES (?, ?, ?, ?, ?)',
-            (eid, float(amount), category, description, now_ms()),
+            (eid, amount_val, category, description, now_ms()),
         )
-        log_audit(conn, "CREATE_EXPENSE", user["email"], f'Recorded expense of ${amount} for {category}: "{description}"')
+        log_audit(conn, "CREATE_EXPENSE", user["email"], f'Recorded expense of ${amount_val} for {category}: "{description}"')
         return fetch_one(conn, 'SELECT * FROM "Expense" WHERE "id" = ?', (eid,))
