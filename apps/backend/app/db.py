@@ -1,3 +1,4 @@
+import math
 import os
 import shutil
 import sqlite3
@@ -77,8 +78,9 @@ def resolve_db_path() -> str:
 
 @contextmanager
 def get_db():
-    conn = sqlite3.connect(resolve_db_path(), check_same_thread=False)
+    conn = sqlite3.connect(resolve_db_path(), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
         conn.commit()
@@ -98,19 +100,24 @@ def now_ms() -> int:
 
 
 def ms_to_iso(val: Any) -> Any:
-    if val is None:
-        return None
+    if val is None or isinstance(val, bool):
+        return val
     if isinstance(val, (int, float)):
-        dt = datetime.fromtimestamp(val / 1000.0, tz=timezone.utc)
-        return dt.isoformat().replace("+00:00", "Z")
+        if not math.isfinite(val):
+            return None
+        try:
+            dt = datetime.fromtimestamp(val / 1000.0, tz=timezone.utc)
+            return dt.isoformat().replace("+00:00", "Z")
+        except (OverflowError, OSError, ValueError):
+            return None
     return val
 
 
 def parse_date_to_ms(value: Any) -> int:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return now_ms()
     if isinstance(value, (int, float)):
-        return int(value)
+        return int(value) if math.isfinite(value) else now_ms()
     s = str(value).strip()
     if not s:
         return now_ms()
@@ -174,10 +181,15 @@ def create_notification(conn: sqlite3.Connection, user_id: str, title: str, mess
     )
 
 
-def attach_user(conn: sqlite3.Connection, record: Optional[Dict[str, Any]], fields: str = "*") -> Optional[Dict[str, Any]]:
+SAFE_USER_FIELDS = '"id", "email", "name", "role"'
+
+
+def attach_user(conn: sqlite3.Connection, record: Optional[Dict[str, Any]], fields: str = SAFE_USER_FIELDS) -> Optional[Dict[str, Any]]:
     if not record or not record.get("userId"):
         return record
     user = fetch_one(conn, f'SELECT {fields} FROM "User" WHERE "id" = ?', (record["userId"],))
+    if user is not None:
+        user.pop("passwordHash", None)
     record["user"] = user
     return record
 
