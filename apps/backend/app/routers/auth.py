@@ -23,14 +23,18 @@ def _get_profile_id(conn, user_id: str, role: str) -> Optional[str]:
 
 @router.post("/api/auth/login")
 def login(body: Dict[str, Any] = Body(...)):
-    email = body.get("email")
+    raw_email = body.get("email")
     password = body.get("password")
 
+    if not isinstance(raw_email, str) or not isinstance(password, str):
+        raise HTTPException(status_code=400, detail="Email and password are required")
+
+    email = raw_email.strip()
     if not email or not password:
         raise HTTPException(status_code=400, detail="Email and password are required")
 
     with get_db() as conn:
-        user = fetch_one(conn, 'SELECT * FROM "User" WHERE "email" = ?', (email,))
+        user = fetch_one(conn, 'SELECT * FROM "User" WHERE LOWER("email") = LOWER(?)', (email,))
         if not user:
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
@@ -92,8 +96,16 @@ def get_notifications(current_user: Dict[str, Any] = Depends(get_current_user)):
 @router.post("/api/notifications/{notif_id}/read")
 def mark_notification_read(notif_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     with get_db() as conn:
-        conn.execute('UPDATE "Notification" SET "isRead" = 1 WHERE "id" = ?', (notif_id,))
-        notif = fetch_one(conn, 'SELECT * FROM "Notification" WHERE "id" = ?', (notif_id,))
+        notif = fetch_one(
+            conn,
+            'SELECT * FROM "Notification" WHERE "id" = ? AND "userId" = ?',
+            (notif_id, current_user["id"]),
+        )
         if not notif:
             raise HTTPException(status_code=404, detail="Notification not found")
+        conn.execute(
+            'UPDATE "Notification" SET "isRead" = 1 WHERE "id" = ? AND "userId" = ?',
+            (notif_id, current_user["id"]),
+        )
+        notif["isRead"] = True
         return notif
