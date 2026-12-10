@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import random
 import uuid
 from datetime import datetime, timezone
@@ -130,10 +131,25 @@ def create_fee_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
 
     student_id = body.get("studentId")
     tuition = body.get("tuition")
-    if not student_id or not tuition:
+    if not student_id or tuition is None:
         raise HTTPException(status_code=400, detail="Student ID and Tuition fee amount are required")
 
-    total = float(tuition) + float(body.get("transport") or 0) + float(body.get("cafeteria") or 0)
+    try:
+        tuition_val = float(tuition)
+        transport_val = float(body.get("transport") or 0)
+        cafeteria_val = float(body.get("cafeteria") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Fee amounts must be numeric")
+
+    if (
+        not all(math.isfinite(v) for v in (tuition_val, transport_val, cafeteria_val))
+        or tuition_val <= 0
+        or transport_val < 0
+        or cafeteria_val < 0
+    ):
+        raise HTTPException(status_code=400, detail="Tuition must be positive and optional fees must be non-negative")
+
+    total = round(tuition_val + transport_val + cafeteria_val, 2)
     desc = body.get("description") or "Consolidated Fees Statement (Tuition, Transit, Cafeteria)"
     due_ms = now_ms() + 30 * 24 * 60 * 60 * 1000
     inv_id = gen_id()
@@ -157,8 +173,11 @@ def apply_fee_waiver(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = De
     if not student_id or not amount or not reason:
         raise HTTPException(status_code=400, detail="studentId, amount, and reason are required")
 
-    waive_val = float(amount)
-    if waive_val <= 0:
+    try:
+        waive_val = float(amount)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Waiver amount must be numeric")
+    if not math.isfinite(waive_val) or waive_val <= 0:
         raise HTTPException(status_code=400, detail="Waiver value must be positive")
 
     with get_db() as conn:
@@ -192,11 +211,12 @@ def apply_fee_waiver(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = De
                 conn.execute('UPDATE "FeeInvoice" SET "amount" = ? WHERE "id" = ?', (next_amt, inv["id"]))
             waived_count += 1
 
+        student_name = (student.get("user") or {}).get("name") or "Student"
         log_audit(
             conn,
             "FEE_WAIVER_APPLIED",
             user["email"],
-            f'Waived ${waive_val} for student {student["user"]["name"]}. Reason: "{reason}". Applied to {waived_count} billings.',
+            f'Waived ${waive_val} for student {student_name}. Reason: "{reason}". Applied to {waived_count} billings.',
         )
         return {
             "success": True,
@@ -236,6 +256,7 @@ def get_salary_payslip(user: Dict[str, Any] = Depends(get_current_user)):
     total_deductions = round(federal_tax + state_tax + social_security + medicare + health_benefit + pension_401k, 2)
     net = round(gross - total_deductions, 2)
     
+    now_utc = datetime.now(timezone.utc)
     return {
         "employeeName": employee_name,
         "basePay": base_pay,
@@ -253,9 +274,9 @@ def get_salary_payslip(user: Dict[str, Any] = Depends(get_current_user)):
             "retirement401k": pension_401k
         },
         "netSalary": net,
-        "payPeriod": "November 2026",
-        "ytdGross": round(gross * 11, 2),
-        "ytdTaxes": round(total_deductions * 11, 2),
+        "payPeriod": now_utc.strftime("%B %Y"),
+        "ytdGross": round(gross * now_utc.month, 2),
+        "ytdTaxes": round(total_deductions * now_utc.month, 2),
     }
 
 
@@ -292,14 +313,21 @@ def submit_procurement_quote(body: Dict[str, Any] = Body(...)):
     vendor = body.get("vendorName")
     particulars = body.get("particulars")
     amount = body.get("amount")
-    if not vendor or not particulars or not amount:
+    if not vendor or not particulars or amount is None:
         raise HTTPException(status_code=400, detail="Missing quotation details")
+
+    try:
+        amount_val = float(amount)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Quotation amount must be numeric")
+    if not math.isfinite(amount_val) or amount_val <= 0:
+        raise HTTPException(status_code=400, detail="Quotation amount must be positive")
 
     qid = gen_id()
     with get_db() as conn:
         conn.execute(
             'INSERT INTO "ProcurementQuote" ("id", "vendorName", "particulars", "amount", "status", "createdAt") VALUES (?, ?, ?, ?, ?, ?)',
-            (qid, vendor, particulars, float(amount), "PENDING", now_ms()),
+            (qid, vendor, particulars, amount_val, "PENDING", now_ms()),
         )
         return fetch_one(conn, 'SELECT * FROM "ProcurementQuote" WHERE "id" = ?', (qid,))
 
@@ -316,6 +344,8 @@ def update_quote_status(quote_id: str, body: Dict[str, Any] = Body(...), user: D
         raise HTTPException(status_code=403, detail="Admin permission required")
 
     status = body.get("status")
+    if status not in ("PENDING", "APPROVED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Invalid quote status")
     with get_db() as conn:
         conn.execute('UPDATE "ProcurementQuote" SET "status" = ? WHERE "id" = ?', (status, quote_id))
         quote = fetch_one(conn, 'SELECT * FROM "ProcurementQuote" WHERE "id" = ?', (quote_id,))
