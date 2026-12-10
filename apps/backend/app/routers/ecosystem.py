@@ -88,11 +88,15 @@ def get_module_data(
     category: str = Query("ACADEMIC", description="Category: ACADEMIC, FINANCIAL, INFRASTRUCTURE, COMMS, HR"),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    cat = category.upper()
+    clean_name = name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Module name cannot be blank")
+
+    cat = category.strip().upper()
     template = CATEGORY_TEMPLATES.get(cat, CATEGORY_TEMPLATES["ACADEMIC"])
 
     # Seed deterministic variation based on module name
-    h = int(hashlib.md5(name.encode("utf-8")).hexdigest()[:8], 16)
+    h = int(hashlib.md5(clean_name.encode("utf-8")).hexdigest()[:8], 16)
     uptime = 99.8 + ((h % 20) / 100.0)
     latency = 8 + (h % 22)
     ops_today = 120 + (h % 850)
@@ -105,7 +109,7 @@ def get_module_data(
         records.append(rec_copy)
 
     return {
-        "name": name,
+        "name": clean_name,
         "category": cat,
         "status": "OPERATIONAL",
         "uptime": f"{uptime:.2f}%",
@@ -127,18 +131,23 @@ def get_module_data(
     }
 
 
+ALLOWED_ACTIONS = {"sync_now", "export_csv", "run_diagnostics", "clear_cache"}
+
+
 @router.post("/action")
 def execute_module_action(
     body: Dict[str, Any] = Body(...),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    module_name = body.get("moduleName") or "Ecosystem Module"
+    module_name = str(body.get("moduleName") or "Ecosystem Module").strip() or "Ecosystem Module"
     action_id = body.get("actionId") or "sync_now"
-    parameters = body.get("parameters") or {}
+    if not isinstance(action_id, str) or action_id not in ALLOWED_ACTIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported ecosystem action '{action_id}'")
 
+    actor = user.get("email") or "ECOSYSTEM_DISPATCHER"
     with get_db() as conn:
         audit_desc = f'Executed Ecosystem Module Action "{action_id}" on [{module_name}]. User: {user.get("name")}'
-        log_audit(conn, "ECOSYSTEM_ACTION", "ECOSYSTEM_DISPATCHER", audit_desc)
+        log_audit(conn, "ECOSYSTEM_ACTION", actor, audit_desc)
 
     receipt_hash = hashlib.sha256(f"{module_name}:{action_id}:{time.time()}".encode()).hexdigest()[:12].upper()
     return {
@@ -161,17 +170,18 @@ def create_module_record(
     body: Dict[str, Any] = Body(...),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    module_name = body.get("moduleName") or "Ecosystem Module"
-    category = (body.get("category") or "ACADEMIC").upper()
-    target = body.get("target") or "Default Entity"
-    metric = body.get("metric") or "Operational Metric"
-    value = body.get("value") or "Standard Value"
+    module_name = str(body.get("moduleName") or "Ecosystem Module").strip() or "Ecosystem Module"
+    category = str(body.get("category") or "ACADEMIC").strip().upper()
+    target = str(body.get("target") or "Default Entity").strip() or "Default Entity"
+    metric = str(body.get("metric") or "Operational Metric").strip() or "Operational Metric"
+    value = str(body.get("value") or "Standard Value").strip() or "Standard Value"
 
+    actor = user.get("email") or "ECOSYSTEM_DATABASE"
     with get_db() as conn:
         log_audit(
             conn,
             "ECOSYSTEM_RECORD_INSERT",
-            "ECOSYSTEM_DATABASE",
+            actor,
             f'Created new record in [{module_name}] for target "{target}": {metric} = {value}',
         )
 
