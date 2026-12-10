@@ -26,6 +26,15 @@ router = APIRouter()
 @router.get("/api/finance/student/{student_id}/invoices")
 def get_student_invoices(student_id: str, user: Dict[str, Any] = Depends(require_roles(["ADMIN", "STUDENT", "PARENT"]))):
     with get_db() as conn:
+        if user.get("role") == "STUDENT":
+            student = fetch_one(conn, 'SELECT "id" FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+            if not student or student["id"] != student_id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view another student's invoices")
+        elif user.get("role") == "PARENT":
+            parent = fetch_one(conn, 'SELECT "id" FROM "ParentProfile" WHERE "userId" = ?', (user["id"],))
+            student = fetch_one(conn, 'SELECT "parentId" FROM "StudentProfile" WHERE "id" = ?', (student_id,))
+            if not parent or not student or student.get("parentId") != parent["id"]:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view invoices for this student")
         return fetch_all(conn, 'SELECT * FROM "FeeInvoice" WHERE "studentId" = ? ORDER BY "dueDate" ASC', (student_id,))
 
 
@@ -39,6 +48,11 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
         invoice = fetch_one(conn, 'SELECT * FROM "FeeInvoice" WHERE "id" = ?', (invoice_id,))
         if not invoice:
             raise HTTPException(status_code=404, detail="Invoice not found")
+        if user.get("role") == "PARENT":
+            parent = fetch_one(conn, 'SELECT "id" FROM "ParentProfile" WHERE "userId" = ?', (user["id"],))
+            child = fetch_one(conn, 'SELECT "parentId" FROM "StudentProfile" WHERE "id" = ?', (invoice["studentId"],))
+            if not parent or not child or child.get("parentId") != parent["id"]:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot pay an invoice for another family's student")
         if invoice["status"] == "PAID":
             raise HTTPException(status_code=400, detail="Invoice is already paid")
 
@@ -52,6 +66,7 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
         student = get_student_with_user(conn, invoice["studentId"])
 
         if student:
+            student_name = (student.get("user") or {}).get("name") or "Student"
             create_notification(
                 conn,
                 student["userId"],
@@ -65,7 +80,7 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
                         conn,
                         parent["userId"],
                         "Payment Successful",
-                        f"Fee payment of ${invoice['amount']} for student {student['user']['name']} processed successfully via {pay_method} (Txn: {txn_id}).",
+                        f"Fee payment of ${invoice['amount']} for student {student_name} processed successfully via {pay_method} (Txn: {txn_id}).",
                     )
 
         log_audit(
