@@ -61,6 +61,9 @@ def uninstall_package(pkg_id: str, user: Dict[str, Any] = Depends(get_current_us
 
 @router.post("/api/appstore/instance/config", status_code=201)
 def save_instance_config(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can configure module instances")
+
     pkg_id = body.get("packageId")
     config_data = body.get("configData")
     if not pkg_id or not config_data:
@@ -68,6 +71,9 @@ def save_instance_config(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
 
     iid = gen_id()
     with get_db() as conn:
+        pkg = fetch_one(conn, 'SELECT "id" FROM "AppPackage" WHERE "id" = ?', (pkg_id,))
+        if not pkg:
+            raise HTTPException(status_code=404, detail="Package not found")
         conn.execute('DELETE FROM "AppInstance" WHERE "packageId" = ?', (pkg_id,))
         conn.execute(
             'INSERT INTO "AppInstance" ("id", "packageId", "configData", "createdAt") VALUES (?, ?, ?, ?)',
@@ -81,13 +87,14 @@ def create_app_from_prompt(body: Dict[str, Any] = Body(...), user: Dict[str, Any
     if user.get("role") != "ADMIN":
         raise HTTPException(status_code=403, detail="Only admins can compile custom modules")
 
-    prompt = body.get("prompt")
+    raw_prompt = body.get("prompt")
+    prompt = raw_prompt.strip() if isinstance(raw_prompt, str) else ""
     if not prompt:
         raise HTTPException(status_code=400, detail="Feature specification prompt details required")
 
     words = prompt.split()[:3]
     name = " ".join(w[:1].upper() + w[1:] for w in words) + " Module"
-    clean_name = re.sub(r"[^a-zA-Z0-9 ]", "", name)
+    clean_name = re.sub(r"[^a-zA-Z0-9 ]", "", name).strip() or "Custom Module"
 
     low = prompt.lower()
     if "money" in low or "pay" in low:
@@ -152,7 +159,14 @@ def execute_ai_command(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
         elif any(k in prompt for k in ("waiver", "discount")) and any(k in prompt for k in ("fee", "student")):
             unpaid = fetch_all(conn, 'SELECT * FROM "FeeInvoice" WHERE "status" = \'UNPAID\'')
             for inv in unpaid:
-                conn.execute('UPDATE "FeeInvoice" SET "amount" = ? WHERE "id" = ?', (max(0.0, inv["amount"] - 100.0), inv["id"]))
+                next_amt = max(0.0, inv["amount"] - 100.0)
+                if next_amt == 0.0:
+                    conn.execute(
+                        'UPDATE "FeeInvoice" SET "amount" = 0, "status" = \'PAID\', "paidAt" = ? WHERE "id" = ?',
+                        (now_ms(), inv["id"]),
+                    )
+                else:
+                    conn.execute('UPDATE "FeeInvoice" SET "amount" = ? WHERE "id" = ?', (next_amt, inv["id"]))
             trace.append(f"[AI Autopilot] Granted $100 discretionary credit waiver to {len(unpaid)} outstanding fee invoices.")
         elif any(k in prompt for k in ("audit", "check", "inspect")) and any(k in prompt for k in ("attendance", "absent", "tardy")):
             late_count = conn.execute('SELECT COUNT(*) FROM "Attendance" WHERE "status" = \'LATE\'').fetchone()[0]
@@ -210,6 +224,8 @@ def audit_telemetry_anomalies(user: Dict[str, Any] = Depends(get_current_user)):
                 )
                 student = get_student_with_user(conn, inc["studentId"])
                 if student and student.get("parentId"):
+                    meeting_ms = now_ms() + 2 * 24 * 60 * 60 * 1000
+                    student_name = (student.get("user") or {}).get("name") or "Student"
                     conn.execute(
                         'INSERT INTO "ParentTeacherMeeting" ("id", "parentId", "teacherId", "studentId", "date", "timeSlot", "status") VALUES (?, ?, ?, ?, ?, ?, ?)',
                         (
@@ -217,13 +233,13 @@ def audit_telemetry_anomalies(user: Dict[str, Any] = Depends(get_current_user)):
                             student["parentId"],
                             inc["teacherId"],
                             inc["studentId"],
-                            parse_date_to_ms("2026-07-05T15:00:00Z"),
+                            meeting_ms,
                             "15:00",
                             "BOOKED",
                         ),
                     )
                     trace.append(
-                        f"[Incident Audit] Escalated infraction for {student['user']['name']}. Auto-scheduled parent-teacher consultation with counselor."
+                        f"[Incident Audit] Escalated infraction for {student_name}. Auto-scheduled parent-teacher consultation with counselor."
                     )
         else:
             trace.append("[Incident Audit] Student conduct registers clear. No disciplinary escalations required.")
