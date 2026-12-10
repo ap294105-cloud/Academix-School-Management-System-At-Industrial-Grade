@@ -12,7 +12,20 @@ router = APIRouter()
 # --- Medical Records ---
 @router.get("/api/medical/{student_id}")
 def get_medical_record(student_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    role = user.get("role")
     with get_db() as conn:
+        if role == "STUDENT":
+            student = fetch_one(conn, 'SELECT "id" FROM "StudentProfile" WHERE "userId" = ?', (user["id"],))
+            if not student or student["id"] != student_id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot access another student's medical record")
+        elif role == "PARENT":
+            parent = fetch_one(conn, 'SELECT "id" FROM "ParentProfile" WHERE "userId" = ?', (user["id"],))
+            student = fetch_one(conn, 'SELECT "parentId" FROM "StudentProfile" WHERE "id" = ?', (student_id,))
+            if not parent or not student or student.get("parentId") != parent["id"]:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot access this student's medical record")
+        elif role not in ("ADMIN", "TEACHER"):
+            raise HTTPException(status_code=403, detail="Forbidden")
+
         record = fetch_one(conn, 'SELECT * FROM "MedicalRecord" WHERE "studentId" = ?', (student_id,))
         if not record:
             return {
@@ -34,6 +47,9 @@ def get_medical_record(student_id: str, user: Dict[str, Any] = Depends(get_curre
 
 @router.post("/api/medical")
 def save_medical_record(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
+    if user.get("role") not in ("ADMIN", "TEACHER"):
+        raise HTTPException(status_code=403, detail="Only authorized staff can update medical records")
+
     student_id = body.get("studentId")
     if not student_id:
         raise HTTPException(status_code=400, detail="studentId is required")
@@ -124,7 +140,15 @@ def update_requisition_status(req_id: str, body: Dict[str, Any] = Body(...), use
 # --- Faculty Development Credits ---
 @router.get("/api/faculty/development/{teacher_id}")
 def get_development_credits(teacher_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+    role = user.get("role")
+    if role not in ("ADMIN", "TEACHER"):
+        raise HTTPException(status_code=403, detail="Forbidden: Faculty or admin access required")
+
     with get_db() as conn:
+        if role == "TEACHER":
+            teacher = fetch_one(conn, 'SELECT "id" FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
+            if not teacher or teacher["id"] != teacher_id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view another teacher's credits")
         courses = fetch_all(conn, 'SELECT * FROM "ProfessionalDevelopment" WHERE "teacherId" = ?', (teacher_id,))
         total_credits = sum(c["creditsEarned"] for c in courses)
         return {"courses": courses, "totalCredits": total_credits}
