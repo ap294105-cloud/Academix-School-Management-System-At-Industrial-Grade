@@ -19,21 +19,23 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
   const exportToCSV = (data: any[], filename: string) => {
     if (data.length === 0) return;
     const headers = Object.keys(data[0]);
-    const rows = data.map(row => 
+    const rows = data.map(row =>
       headers.map(header => {
         const val = row[header];
-        const cleanVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
+        const cleanVal = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
         return `"${cleanVal.replace(/"/g, '""')}"`;
       }).join(',')
     );
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `${filename}.csv`);
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${filename}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Attendance state
@@ -90,6 +92,7 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch('/api/dashboard/stats', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const stats = await res.json();
       setData(stats);
 
@@ -110,11 +113,14 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch('/api/academics/subjects', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
-      setSubjects(list);
-      if (list.length > 0) {
-        setSelectedSubject(list[0].id);
-        setLessonSubject(list[0].name);
+      if (Array.isArray(list)) {
+        setSubjects(list);
+        if (list.length > 0) {
+          setSelectedSubject(list[0].id);
+          setLessonSubject(list[0].name);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -126,8 +132,11 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch('/api/enterprise/leaves', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
-      setLeaveRequests(list);
+      if (Array.isArray(list)) {
+        setLeaveRequests(list);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -138,8 +147,11 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch('/api/enterprise/lessons', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
-      setLessonPlans(list);
+      if (Array.isArray(list)) {
+        setLessonPlans(list);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -163,7 +175,9 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch(`/api/academics/classes/${classId}/students`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
+      if (!Array.isArray(list)) return;
       setClassStudents(list);
 
       const records: Record<string, { status: 'PRESENT' | 'ABSENT' | 'LATE'; remarks: string }> = {};
@@ -181,7 +195,9 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
       const res = await fetch(`/api/academics/classes/${classId}/students`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
+      if (!Array.isArray(list)) return;
       setGradingStudents(list);
       if (list.length > 0) {
         setSelectedStudent(list[0].id);
@@ -259,7 +275,7 @@ export function TeacherDashboard({ token, defaultTab = 'overview' }: TeacherDash
 
       if (!res.ok) {
         const d = await res.json();
-        throw new Error(d.error || 'Failed to submit marks');
+        throw new Error(d?.error || d?.detail || 'Failed to submit marks');
       }
 
       setGradeMessage('✅ Grade published successfully to parent & student feeds!');
