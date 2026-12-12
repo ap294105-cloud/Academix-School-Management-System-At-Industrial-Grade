@@ -148,6 +148,26 @@ class AcademicAndFinanceTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 404)
 
+    def test_syllabus_plagiarism_validation_and_learning_path_gpa(self):
+        teacher = {"id": "u-teach", "role": "TEACHER", "email": "teach@school.edu"}
+        student = {"id": "u-stu", "role": "STUDENT", "email": "stu@school.edu"}
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.create_syllabus({"subject": "   ", "grade": "Grade 10"}, user=teacher)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.scan_plagiarism({"title": "Essay", "text": ["bad"]}, user=student)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with db.get_db() as conn:
+            conn.execute('INSERT INTO "Mark" VALUES (\'m1\', \'s1\', \'sub1\', \'MID\', 60, 100, 1700000000000)')
+            conn.execute('INSERT INTO "Mark" VALUES (\'m2\', \'s1\', \'sub1\', \'QUIZ\', 70, 100, 1700000001000)')
+
+        path = academic.get_learning_path(user=student)
+        self.assertEqual(path["gpaScore"], 2.6)
+        self.assertEqual(len(path["recommendations"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
