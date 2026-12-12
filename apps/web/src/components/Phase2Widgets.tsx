@@ -27,9 +27,10 @@ export function MedicalProfileWidget({ token, studentId }: WidgetProps) {
       const res = await fetch(`/api/medical/${studentId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setAllergies(data.allergies);
-      setMedicalHistory(data.medicalHistory);
+      setAllergies(data.allergies || '');
+      setMedicalHistory(data.medicalHistory || '');
       try {
         setImmunizations(JSON.parse(data.immunizationChecks || '{}'));
       } catch {
@@ -61,6 +62,9 @@ export function MedicalProfileWidget({ token, studentId }: WidgetProps) {
       if (res.ok) {
         setEditing(false);
         fetchHealthData();
+      } else {
+        const d = await res.json().catch(() => null);
+        alert(d?.error || d?.detail || 'Failed to update medical record');
       }
     } catch (err) {
       alert('Error updating medical status: ' + err);
@@ -302,7 +306,7 @@ export function TeacherRequisitionWidget({ token }: WidgetProps) {
                   <tr key={r.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                     <td style={{ padding: '0.5rem' }}>{r.itemName}</td>
                     <td style={{ padding: '0.5rem' }}>{r.quantity}</td>
-                    <td style={{ padding: '0.5rem' }}>${r.estimatedCost.toFixed(2)}</td>
+                    <td style={{ padding: '0.5rem' }}>${Number(r.estimatedCost ?? 0).toFixed(2)}</td>
                     <td style={{ padding: '0.5rem' }}>
                       <span className={`badge ${r.status === 'APPROVED' ? 'badge-success' : r.status === 'REJECTED' ? 'badge-danger' : 'badge-warning'}`}>
                         {r.status}
@@ -386,7 +390,7 @@ export function AdminRequisitionsWidget({ token }: WidgetProps) {
                   </td>
                   <td style={{ padding: '0.5rem' }}>{r.itemName}</td>
                   <td style={{ padding: '0.5rem', textAlign: 'center' }}>{r.quantity}</td>
-                  <td style={{ padding: '0.5rem' }}>${r.estimatedCost.toFixed(2)}</td>
+                  <td style={{ padding: '0.5rem' }}>${Number(r.estimatedCost ?? 0).toFixed(2)}</td>
                   <td style={{ padding: '0.5rem' }}>
                     <span className={`badge ${r.status === 'APPROVED' ? 'badge-success' : r.status === 'REJECTED' ? 'badge-danger' : 'badge-warning'}`}>
                       {r.status}
@@ -435,6 +439,7 @@ export function ProfessionalDevelopmentWidget({ token, teacherId }: WidgetProps)
       const res = await fetch(`/api/faculty/development/${teacherId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
       setCourses(data.courses || []);
       setTotalCredits(data.totalCredits || 0);

@@ -24,6 +24,7 @@ export function RbacMatrixConsole({ token }: WidgetProps) {
       const res = await fetch('/api/security/rbac', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data)) setPolicies(data);
     } catch (err) {
@@ -54,8 +55,8 @@ export function RbacMatrixConsole({ token }: WidgetProps) {
       if (res.ok) {
         setMsg('✅ RBAC Security Policy Matrix successfully updated and committed to ledger!');
       } else {
-        const data = await res.json();
-        throw new Error(data.error);
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || data?.detail || 'Failed to save policies');
       }
     } catch (err: any) {
       setMsg('❌ Error: ' + err.message);
@@ -193,6 +194,9 @@ export function PtaAnnouncementsBoard({ token, role }: WidgetProps) {
         setTitle('');
         setContent('');
         fetchAnnouncements();
+      } else {
+        const d = await res.json().catch(() => null);
+        alert(d?.error || d?.detail || 'Failed to create announcement');
       }
     } catch (err) {
       alert('Error creating announcement: ' + err);
@@ -217,6 +221,9 @@ export function PtaAnnouncementsBoard({ token, role }: WidgetProps) {
       if (res.ok) {
         setComments(prev => ({ ...prev, [announcementId]: '' }));
         fetchAnnouncements();
+      } else {
+        const d = await res.json().catch(() => null);
+        alert(d?.error || d?.detail || 'Failed to post feedback comment');
       }
     } catch (err) {
       alert('Error posting feedback comment: ' + err);
