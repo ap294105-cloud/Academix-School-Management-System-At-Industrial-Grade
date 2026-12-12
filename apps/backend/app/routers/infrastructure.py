@@ -308,8 +308,22 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
     teacher_id = body.get("teacherId")
     date_str = body.get("date")
     time_slot = body.get("timeSlot")
-    if not student_id or not teacher_id or not date_str or not time_slot:
+    if (
+        not isinstance(student_id, str)
+        or not student_id.strip()
+        or not isinstance(teacher_id, str)
+        or not teacher_id.strip()
+        or not isinstance(date_str, str)
+        or not date_str.strip()
+        or not isinstance(time_slot, str)
+        or not time_slot.strip()
+    ):
         raise HTTPException(status_code=400, detail="Missing reservation parameters")
+
+    student_id = student_id.strip()
+    teacher_id = teacher_id.strip()
+    date_str = date_str.strip()
+    time_slot = time_slot.strip()
 
     target_ms = parse_date_to_ms(date_str)
     with get_db() as conn:
@@ -320,6 +334,10 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
         student_check = fetch_one(conn, 'SELECT "parentId" FROM "StudentProfile" WHERE "id" = ?', (student_id,))
         if not student_check or student_check.get("parentId") != parent["id"]:
             raise HTTPException(status_code=403, detail="Forbidden: Cannot book a meeting for another family's student")
+
+        teacher = get_teacher_with_user(conn, teacher_id)
+        if not teacher:
+            raise HTTPException(status_code=404, detail="Teacher profile not found")
 
         conflict = fetch_one(
             conn,
@@ -338,7 +356,6 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
             (mid, parent["id"], teacher_id, student_id, target_ms, time_slot, "BOOKED"),
         )
         meeting = fetch_one(conn, 'SELECT * FROM "ParentTeacherMeeting" WHERE "id" = ?', (mid,))
-        teacher = get_teacher_with_user(conn, teacher_id)
         student = get_student_with_user(conn, student_id)
         meeting["teacher"] = teacher
         meeting["student"] = student
@@ -352,6 +369,16 @@ def book_meeting(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depend
                 f"Meeting scheduled with parent of {student_name} on {date_str} at {time_slot}.",
             )
         return meeting
+
+
+@router.get("/api/comms/teachers")
+def list_consultation_teachers(user: Dict[str, Any] = Depends(get_current_user)):
+    with get_db() as conn:
+        rows = fetch_all(
+            conn,
+            'SELECT t."id", t."department", u."name" FROM "TeacherProfile" t JOIN "User" u ON t."userId" = u."id" ORDER BY u."name" ASC',
+        )
+        return [{"id": r["id"], "department": r["department"], "name": r["name"]} for r in rows]
 
 
 @router.get("/api/comms/meetings")
