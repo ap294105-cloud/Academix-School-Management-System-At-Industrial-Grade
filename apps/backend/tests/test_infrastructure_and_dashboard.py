@@ -116,6 +116,29 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
             infrastructure.update_incident_status("inc1", {"status": "RESOLVED", "actionTaken": "   "}, user=admin)
         self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_create_incident_validates_severity_and_student_existence(self):
+        teacher = {"id": "u-teach", "role": "TEACHER", "email": "teach@school.edu"}
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.create_disciplinary_incident(
+                {"studentId": "s1", "severity": "EXTREME", "description": "Disruption"},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.create_disciplinary_incident(
+                {"studentId": "missing-stu", "severity": "HIGH", "description": "Disruption"},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        created = infrastructure.create_disciplinary_incident(
+            {"studentId": "s1", "severity": "high", "description": " Lab safety issue "},
+            user=teacher,
+        )
+        self.assertEqual(created["severity"], "HIGH")
+        self.assertEqual(created["description"], "Lab safety issue")
+
 
 if __name__ == "__main__":
     unittest.main()
