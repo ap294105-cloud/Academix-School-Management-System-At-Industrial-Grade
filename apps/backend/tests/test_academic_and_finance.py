@@ -168,6 +168,31 @@ class AcademicAndFinanceTests(unittest.TestCase):
         self.assertEqual(path["gpaScore"], 2.6)
         self.assertEqual(len(path["recommendations"]), 1)
 
+    def test_quiz_creation_and_duplicate_library_checkout_guards(self):
+        teacher = {"id": "u-teach", "role": "TEACHER", "email": "teach@school.edu"}
+        student = {"id": "u-stu", "role": "STUDENT", "email": "stu@school.edu"}
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.create_quiz(
+                {"title": "Pop Quiz", "classId": "c1", "questions": [{"question": "2+2?", "options": ["3", "4"], "answer": "5"}]},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.create_quiz(
+                {"title": "Pop Quiz", "classId": "missing-c", "questions": [{"question": "2+2?", "options": ["3", "4"], "answer": "4"}]},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        first = academic.checkout_book({"bookId": "b1"}, user=student)
+        self.assertTrue(first["success"])
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.checkout_book({"bookId": "b1"}, user=student)
+        self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
