@@ -193,6 +193,31 @@ class AcademicAndFinanceTests(unittest.TestCase):
             academic.checkout_book({"bookId": "b1"}, user=student)
         self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_finance_invoice_waiver_rounding_and_payment_method_guards(self):
+        admin = {"id": "u-admin", "role": "ADMIN", "email": "admin@school.edu"}
+
+        with self.assertRaises(HTTPException) as ctx:
+            finance.create_fee_invoice({"studentId": "s1", "tuition": True}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            finance.create_fee_invoice({"studentId": "missing-stu", "tuition": 500}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        with self.assertRaises(HTTPException) as ctx:
+            finance.pay_invoice({"invoiceId": "inv1", "paymentMethod": "   "}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            finance.apply_fee_waiver({"studentId": "s1", "amount": 0, "reason": "Grant"}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        res = finance.apply_fee_waiver({"studentId": "s1", "amount": 0.2, "reason": "Scholarship"}, user=admin)
+        self.assertTrue(res["success"])
+        with db.get_db() as conn:
+            inv = db.fetch_one(conn, 'SELECT "amount" FROM "FeeInvoice" WHERE "id" = \'inv1\'')
+        self.assertEqual(inv["amount"], 99.9)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,13 @@ def pay_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
             raise HTTPException(status_code=400, detail="Invoice is already paid")
 
         txn_id = f"TXN-{uuid.uuid4().hex[:12].upper()}"
-        pay_method = body.get("paymentMethod", "CREDIT_CARD")
+        raw_method = body.get("paymentMethod")
+        if raw_method is None:
+            pay_method = "CREDIT_CARD"
+        elif isinstance(raw_method, str) and raw_method.strip():
+            pay_method = raw_method.strip()
+        else:
+            raise HTTPException(status_code=400, detail="paymentMethod must be a non-empty string")
         conn.execute(
             'UPDATE "FeeInvoice" SET "status" = \'PAID\', "paidAt" = ?, "transactionId" = ? WHERE "id" = ?',
             (now_ms(), txn_id, invoice_id),
@@ -131,13 +137,19 @@ def create_fee_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
 
     student_id = body.get("studentId")
     tuition = body.get("tuition")
-    if not student_id or tuition is None:
+    transport = body.get("transport") if body.get("transport") is not None else 0
+    cafeteria = body.get("cafeteria") if body.get("cafeteria") is not None else 0
+    if not isinstance(student_id, str) or not student_id.strip() or tuition is None:
         raise HTTPException(status_code=400, detail="Student ID and Tuition fee amount are required")
+    student_id = student_id.strip()
+
+    if any(isinstance(v, bool) for v in (tuition, transport, cafeteria)):
+        raise HTTPException(status_code=400, detail="Fee amounts must be numeric")
 
     try:
         tuition_val = float(tuition)
-        transport_val = float(body.get("transport") or 0)
-        cafeteria_val = float(body.get("cafeteria") or 0)
+        transport_val = float(transport)
+        cafeteria_val = float(cafeteria)
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Fee amounts must be numeric")
 
@@ -150,11 +162,15 @@ def create_fee_invoice(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
         raise HTTPException(status_code=400, detail="Tuition must be positive and optional fees must be non-negative")
 
     total = round(tuition_val + transport_val + cafeteria_val, 2)
-    desc = body.get("description") or "Consolidated Fees Statement (Tuition, Transit, Cafeteria)"
+    raw_desc = body.get("description")
+    desc = raw_desc.strip() if isinstance(raw_desc, str) and raw_desc.strip() else "Consolidated Fees Statement (Tuition, Transit, Cafeteria)"
     due_ms = now_ms() + 30 * 24 * 60 * 60 * 1000
     inv_id = gen_id()
 
     with get_db() as conn:
+        student = get_student_with_user(conn, student_id)
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
         conn.execute(
             'INSERT INTO "FeeInvoice" ("id", "studentId", "amount", "dueDate", "status", "description") VALUES (?, ?, ?, ?, ?, ?)',
             (inv_id, student_id, total, due_ms, "UNPAID", desc),
@@ -169,10 +185,14 @@ def apply_fee_waiver(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = De
 
     student_id = body.get("studentId")
     amount = body.get("amount")
-    reason = body.get("reason")
-    if not student_id or not amount or not reason:
+    raw_reason = body.get("reason")
+    reason = raw_reason.strip() if isinstance(raw_reason, str) else ""
+    if not isinstance(student_id, str) or not student_id.strip() or amount is None or not reason:
         raise HTTPException(status_code=400, detail="studentId, amount, and reason are required")
+    student_id = student_id.strip()
 
+    if isinstance(amount, bool):
+        raise HTTPException(status_code=400, detail="Waiver amount must be numeric")
     try:
         waive_val = float(amount)
     except (TypeError, ValueError):
@@ -199,14 +219,14 @@ def apply_fee_waiver(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = De
             if remaining <= 0:
                 break
             if inv["amount"] <= remaining:
-                remaining -= inv["amount"]
-                txn = f"WAIVE-{str(now_ms())[-6:]}"
+                remaining = round(remaining - inv["amount"], 2)
+                txn = f"WAIVE-{uuid.uuid4().hex[:8].upper()}"
                 conn.execute(
                     'UPDATE "FeeInvoice" SET "amount" = 0, "status" = \'PAID\', "paidAt" = ?, "transactionId" = ? WHERE "id" = ?',
                     (now_ms(), txn, inv["id"]),
                 )
             else:
-                next_amt = inv["amount"] - remaining
+                next_amt = round(inv["amount"] - remaining, 2)
                 remaining = 0
                 conn.execute('UPDATE "FeeInvoice" SET "amount" = ? WHERE "id" = ?', (next_amt, inv["id"]))
             waived_count += 1
@@ -296,7 +316,7 @@ def get_asset_inventory(user: Dict[str, Any] = Depends(get_current_user)):
             except ValueError:
                 pyear = current_year
             years_elapsed = max(0, current_year - pyear)
-            curr_val = round(a["cost"] * ((1 - a["depreciationRate"]) ** years_elapsed), 2)
+            curr_val = max(0.0, round(a["cost"] * ((1 - a["depreciationRate"]) ** years_elapsed), 2))
             out.append(
                 {
                     **a,
