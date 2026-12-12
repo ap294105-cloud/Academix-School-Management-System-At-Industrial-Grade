@@ -188,6 +188,23 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
         self.assertEqual(created["announcement"]["title"], "PTA Meet")
         self.assertEqual(created["announcement"]["category"], "PTA")
 
+    def test_dashboard_stats_student_and_parent_null_safety_and_ordering(self):
+        with db.get_db() as conn:
+            conn.execute('INSERT INTO "Mark" VALUES (\'mk1\', \'s1\', \'sub1\', \'QUIZ\', 85, NULL, 1700000001000)')
+            conn.execute('INSERT INTO "Mark" VALUES (\'mk2\', \'s1\', \'sub1\', \'MID\', 90, 100, 1700000000000)')
+            conn.execute('INSERT INTO "FeeInvoice" VALUES (\'f1\', \'s1\', NULL, 1700000002000, \'UNPAID\', \'Misc\', NULL, NULL)')
+            conn.execute('INSERT INTO "FeeInvoice" VALUES (\'f2\', \'s1\', 250.5, 1700000001000, \'UNPAID\', \'Tuition\', NULL, NULL)')
+
+        stu_stats = dashboard.get_dashboard_stats(user={"id": "u-stu", "role": "STUDENT"})
+        self.assertEqual(stu_stats["stats"]["recentGrade"], "N/A")
+        self.assertEqual(stu_stats["stats"]["outstandingFees"], 250.5)
+
+        par_stats = dashboard.get_dashboard_stats(user={"id": "u-par", "role": "PARENT"})
+        child = par_stats["children"][0]
+        self.assertEqual(child["outstandingFees"], 250.5)
+        self.assertEqual(child["marks"][0]["id"], "mk1")
+        self.assertEqual(child["feeInvoices"][0]["id"], "f2")
+
 
 if __name__ == "__main__":
     unittest.main()
