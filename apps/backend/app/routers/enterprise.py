@@ -21,6 +21,12 @@ from app.db import (
 router = APIRouter()
 
 
+def _require_text(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a non-empty string")
+    return value.strip()
+
+
 # --- Faculty HR / Leaves ---
 @router.get("/api/enterprise/leaves")
 def get_leave_requests(user: Dict[str, Any] = Depends(get_current_user)):
@@ -50,8 +56,13 @@ def create_leave_request(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
     start_date = body.get("startDate")
     end_date = body.get("endDate")
     reason = body.get("reason")
-    if not start_date or not end_date or not reason:
+    if start_date is None or end_date is None or isinstance(start_date, bool) or isinstance(end_date, bool):
         raise HTTPException(status_code=400, detail="Missing parameters")
+    if isinstance(start_date, str) and not start_date.strip():
+        raise HTTPException(status_code=400, detail="startDate cannot be blank")
+    if isinstance(end_date, str) and not end_date.strip():
+        raise HTTPException(status_code=400, detail="endDate cannot be blank")
+    reason = _require_text(reason, "reason")
 
     start_ms = parse_date_to_ms(start_date)
     end_ms = parse_date_to_ms(end_date)
@@ -140,12 +151,10 @@ def create_lesson_plan(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
     if user.get("role") != "TEACHER":
         raise HTTPException(status_code=403, detail="Only teachers can write plans")
 
-    title = body.get("title")
-    content = body.get("content")
-    class_name = body.get("className")
-    subject_name = body.get("subjectName")
-    if not title or not content or not class_name or not subject_name:
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    title = _require_text(body.get("title"), "title")
+    content = _require_text(body.get("content"), "content")
+    class_name = _require_text(body.get("className"), "className")
+    subject_name = _require_text(body.get("subjectName"), "subjectName")
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
@@ -169,11 +178,9 @@ def get_maintenance_tickets(user: Dict[str, Any] = Depends(get_current_user)):
 
 @router.post("/api/enterprise/maintenance")
 def create_maintenance_ticket(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends(get_current_user)):
-    title = body.get("title")
-    description = body.get("description")
-    location = body.get("location")
-    if not title or not description or not location:
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    title = _require_text(body.get("title"), "title")
+    description = _require_text(body.get("description"), "description")
+    location = _require_text(body.get("location"), "location")
 
     tid = gen_id()
     with get_db() as conn:
@@ -234,10 +241,10 @@ def create_cafeteria_order(body: Dict[str, Any] = Body(...), user: Dict[str, Any
     if user.get("role") != "STUDENT":
         raise HTTPException(status_code=403, detail="Only students can pre-order lunch")
 
-    item_names = body.get("itemNames")
+    item_names = _require_text(body.get("itemNames"), "itemNames")
     total_price = body.get("totalPrice")
-    if not item_names or total_price is None:
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    if total_price is None or isinstance(total_price, bool):
+        raise HTTPException(status_code=400, detail="totalPrice must be numeric")
 
     try:
         price_val = float(total_price)
@@ -281,10 +288,10 @@ def create_expense(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depe
         raise HTTPException(status_code=403, detail="Only admins can record expenses")
 
     amount = body.get("amount")
-    category = body.get("category")
-    description = body.get("description")
-    if amount is None or not category or not description:
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    category = _require_text(body.get("category"), "category")
+    description = _require_text(body.get("description"), "description")
+    if amount is None or isinstance(amount, bool):
+        raise HTTPException(status_code=400, detail="Expense amount must be numeric")
 
     try:
         amount_val = float(amount)
