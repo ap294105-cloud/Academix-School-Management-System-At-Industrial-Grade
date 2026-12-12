@@ -5,7 +5,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.auth import get_current_user
-from app.db import fetch_all, fetch_one, gen_id, get_db, get_teacher_with_user, now_ms, parse_date_to_ms
+from app.db import fetch_all, fetch_one, gen_id, get_db, get_teacher_with_user, log_audit, now_ms, parse_date_to_ms
 
 router = APIRouter()
 
@@ -51,15 +51,40 @@ def save_medical_record(body: Dict[str, Any] = Body(...), user: Dict[str, Any] =
     if user.get("role") not in ("ADMIN", "TEACHER"):
         raise HTTPException(status_code=403, detail="Only authorized staff can update medical records")
 
-    student_id = body.get("studentId")
+    raw_student_id = body.get("studentId")
+    student_id = raw_student_id.strip() if isinstance(raw_student_id, str) else ""
     if not student_id:
         raise HTTPException(status_code=400, detail="studentId is required")
 
-    allergies = body.get("allergies") or "None reported"
-    history = body.get("medicalHistory") or "No chronic condition registry"
-    imm = body.get("immunizationChecks") or "{}"
+    raw_allergies = body.get("allergies")
+    if raw_allergies is not None and not isinstance(raw_allergies, str):
+        raise HTTPException(status_code=400, detail="allergies must be a string")
+    allergies = raw_allergies.strip() if isinstance(raw_allergies, str) and raw_allergies.strip() else "None reported"
+
+    raw_history = body.get("medicalHistory")
+    if raw_history is not None and not isinstance(raw_history, str):
+        raise HTTPException(status_code=400, detail="medicalHistory must be a string")
+    history = raw_history.strip() if isinstance(raw_history, str) and raw_history.strip() else "No chronic condition registry"
+
+    raw_imm = body.get("immunizationChecks")
+    if raw_imm is None:
+        imm = "{}"
+    elif isinstance(raw_imm, dict):
+        imm = json.dumps(raw_imm)
+    elif isinstance(raw_imm, str):
+        try:
+            json.loads(raw_imm)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="immunizationChecks must be valid JSON")
+        imm = raw_imm
+    else:
+        raise HTTPException(status_code=400, detail="immunizationChecks must be a JSON string or object")
 
     with get_db() as conn:
+        student = fetch_one(conn, 'SELECT "id" FROM "StudentProfile" WHERE "id" = ?', (student_id,))
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+
         existing = fetch_one(conn, 'SELECT "id" FROM "MedicalRecord" WHERE "studentId" = ?', (student_id,))
         if existing:
             conn.execute(
@@ -101,11 +126,15 @@ def create_requisition(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
     if user.get("role") != "TEACHER":
         raise HTTPException(status_code=403, detail="Only teachers can file requisitions")
 
-    item_name = body.get("itemName")
+    raw_item = body.get("itemName")
+    item_name = raw_item.strip() if isinstance(raw_item, str) else ""
     quantity = body.get("quantity")
     est_cost = body.get("estimatedCost")
     if not item_name or quantity is None or est_cost is None:
         raise HTTPException(status_code=400, detail="itemName, quantity and estimatedCost are required")
+
+    if isinstance(quantity, bool) or isinstance(est_cost, bool):
+        raise HTTPException(status_code=400, detail="quantity must be an integer and estimatedCost must be numeric")
 
     try:
         qty_val = int(quantity)
@@ -168,11 +197,15 @@ def add_development_credit(body: Dict[str, Any] = Body(...), user: Dict[str, Any
     if user.get("role") != "TEACHER":
         raise HTTPException(status_code=403, detail="Only teachers can log credentials")
 
-    title = body.get("courseTitle")
+    raw_title = body.get("courseTitle")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
     credits_earned = body.get("creditsEarned")
     completion_date = body.get("completionDate")
-    if not title or credits_earned is None or not completion_date:
+    if not title or credits_earned is None or not completion_date or isinstance(completion_date, bool):
         raise HTTPException(status_code=400, detail="courseTitle, creditsEarned, and completionDate are required")
+
+    if isinstance(credits_earned, bool):
+        raise HTTPException(status_code=400, detail="creditsEarned must be an integer")
 
     try:
         credits_val = int(credits_earned)
@@ -243,9 +276,12 @@ def update_rbac_policies(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
 
     with get_db() as conn:
         for p in policies:
-            conn.execute(
+            cur = conn.execute(
                 'UPDATE "RbacPolicy" SET "canRead" = ?, "canWrite" = ? WHERE "id" = ?',
                 (1 if p.get("canRead") else 0, 1 if p.get("canWrite") else 0, p["id"]),
             )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail=f"RBAC policy not found: {p['id']}")
+        log_audit(conn, "UPDATE_RBAC_POLICY", user.get("email") or "ADMIN", f"Updated {len(policies)} RBAC policy rules")
         updated = fetch_all(conn, 'SELECT * FROM "RbacPolicy"')
         return {"success": True, "policies": updated}
