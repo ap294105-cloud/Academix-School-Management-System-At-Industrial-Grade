@@ -134,8 +134,24 @@ def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
     score = body.get("score")
     max_score = body.get("maxScore")
 
-    if not student_id or not subject_id or not exam_type or score is None or max_score is None:
+    if (
+        not isinstance(student_id, str)
+        or not student_id.strip()
+        or not isinstance(subject_id, str)
+        or not subject_id.strip()
+        or not isinstance(exam_type, str)
+        or not exam_type.strip()
+        or score is None
+        or max_score is None
+    ):
         raise HTTPException(status_code=400, detail="Missing parameters")
+
+    if isinstance(score, bool) or isinstance(max_score, bool):
+        raise HTTPException(status_code=400, detail="score and maxScore must be numeric")
+
+    student_id = student_id.strip()
+    subject_id = subject_id.strip()
+    exam_type = exam_type.strip()
 
     try:
         score_val = float(score)
@@ -148,13 +164,18 @@ def submit_mark(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
 
     mark_id = gen_id()
     with get_db() as conn:
+        student = get_student_with_user(conn, student_id)
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
+        subject = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (subject_id,))
+        if not subject:
+            raise HTTPException(status_code=404, detail="Subject not found")
+
         conn.execute(
             'INSERT INTO "Mark" ("id", "studentId", "subjectId", "examType", "score", "maxScore", "date") VALUES (?, ?, ?, ?, ?, ?, ?)',
             (mark_id, student_id, subject_id, exam_type, score_val, max_score_val, now_ms()),
         )
         mark = fetch_one(conn, 'SELECT * FROM "Mark" WHERE "id" = ?', (mark_id,))
-        student = get_student_with_user(conn, student_id)
-        subject = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (subject_id,))
         mark["student"] = student
         mark["subject"] = subject
 

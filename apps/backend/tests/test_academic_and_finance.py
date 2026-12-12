@@ -125,6 +125,29 @@ class AcademicAndFinanceTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status_code, 404)
 
+    def test_submit_mark_guards_bool_and_missing_foreign_keys(self):
+        teacher = {"id": "u-teach", "role": "TEACHER", "email": "teach@school.edu"}
+        with self.assertRaises(HTTPException) as ctx:
+            academic.submit_mark(
+                {"studentId": "s1", "subjectId": "sub1", "examType": "QUIZ", "score": True, "maxScore": 100},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.submit_mark(
+                {"studentId": "missing-stu", "subjectId": "sub1", "examType": "QUIZ", "score": 80, "maxScore": 100},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        with self.assertRaises(HTTPException) as ctx:
+            academic.submit_mark(
+                {"studentId": "s1", "subjectId": "missing-sub", "examType": "QUIZ", "score": 80, "maxScore": 100},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()
