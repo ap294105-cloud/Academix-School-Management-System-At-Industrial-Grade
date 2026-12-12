@@ -19,8 +19,11 @@ export function PayrollCalculatorWidget({ token }: WidgetProps) {
       const res = await fetch('/api/finance/payroll', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setPayroll(data);
+      if (data && typeof data.basePay === 'number') {
+        setPayroll(data);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -30,7 +33,7 @@ export function PayrollCalculatorWidget({ token }: WidgetProps) {
 
   const handleDownloadPayslip = () => {
     if (!payroll) return;
-    alert(`📥 PDF Payslip Downloaded!\n-------------------------\nEmployee: ${payroll.employeeName}\nGross Pay: $${payroll.grossPay}\nTax Deduction (15%): $${payroll.taxDeductions}\nNet Pay Disbursed: $${payroll.netSalary}\nPeriod: ${payroll.payPeriod}`);
+    alert(`📥 PDF Payslip Downloaded!\n-------------------------\nEmployee: ${payroll.employeeName}\nGross Pay: $${payroll.grossPay}\nTax & Benefit Deductions: $${payroll.taxDeductions}\nNet Pay Disbursed: $${payroll.netSalary}\nPeriod: ${payroll.payPeriod}`);
   };
 
   if (loading) return <div className="text-slate-400 text-xs">Loading payroll registry...</div>;
@@ -47,7 +50,7 @@ export function PayrollCalculatorWidget({ token }: WidgetProps) {
           <strong style={{ display: 'block', fontSize: '1.1rem', color: 'var(--text-primary)' }}>${payroll.basePay.toFixed(2)}</strong>
         </div>
         <div style={{ background: 'rgba(255,255,255,0.01)', border: '1px solid var(--border-color)', padding: '0.75rem', borderRadius: '6px' }}>
-          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>TAX DEDUCTIONS (15%)</span>
+          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>TAX & BENEFIT DEDUCTIONS</span>
           <strong style={{ display: 'block', fontSize: '1.1rem', color: 'var(--danger)' }}>-${payroll.taxDeductions.toFixed(2)}</strong>
         </div>
       </div>
@@ -79,8 +82,11 @@ export function AssetDepreciationWidget({ token }: WidgetProps) {
       const res = await fetch('/api/finance/assets', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setAssets(data);
+      if (Array.isArray(data)) {
+        setAssets(data);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -136,8 +142,11 @@ export function VendorProcurementWidget({ token }: WidgetProps) {
       const res = await fetch('/api/finance/procurement', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setQuotes(data);
+      if (Array.isArray(data)) {
+        setQuotes(data);
+      }
     } catch (err) {
       console.error(err);
     } finally {
