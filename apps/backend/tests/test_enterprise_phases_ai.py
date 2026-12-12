@@ -126,6 +126,35 @@ class EnterprisePhasesAndAiTests(unittest.TestCase):
             enterprise.create_expense({"amount": True, "category": "OPS", "description": "Paper"}, user=admin)
         self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_phases_medical_credits_and_rbac_guards(self):
+        teacher = {"id": "u-teach", "role": "TEACHER", "name": "Prof", "email": "teach@school.edu"}
+        admin = {"id": "u-admin", "role": "ADMIN", "name": "Admin", "email": "admin@school.edu"}
+
+        with self.assertRaises(HTTPException) as ctx:
+            phases.save_medical_record({"studentId": "missing-stu"}, user=teacher)
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        saved = phases.save_medical_record(
+            {"studentId": "s1", "allergies": "Peanuts", "immunizationChecks": {"MMR": "CHECKED"}},
+            user=teacher,
+        )
+        self.assertTrue(saved["success"])
+        self.assertEqual(saved["record"]["allergies"], "Peanuts")
+
+        with self.assertRaises(HTTPException) as ctx:
+            phases.add_development_credit(
+                {"courseTitle": "AI Pedagogy", "creditsEarned": True, "completionDate": "2026-12-01"},
+                user=teacher,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            phases.update_rbac_policies({"policies": [{"id": "missing-pol", "canRead": True, "canWrite": False}]}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        ok = phases.update_rbac_policies({"policies": [{"id": "pol1", "canRead": True, "canWrite": True}]}, user=admin)
+        self.assertTrue(ok["success"])
+
 
 if __name__ == "__main__":
     unittest.main()
