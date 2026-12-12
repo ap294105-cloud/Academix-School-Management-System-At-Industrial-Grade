@@ -124,8 +124,11 @@ function App() {
       const res = await fetch('/api/notifications', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setNotifications(data);
+      if (Array.isArray(data)) {
+        setNotifications(data);
+      }
     } catch (err) {
       console.error('Failed to fetch notifications:', err);
     }
@@ -133,11 +136,13 @@ function App() {
 
   const handleMarkAsRead = async (id: string) => {
     try {
-      await fetch(`/api/notifications/${id}/read`, {
+      const res = await fetch(`/api/notifications/${id}/read`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       });
-      fetchNotifications();
+      if (res.ok) {
+        fetchNotifications();
+      }
     } catch (err) {
       console.error(err);
     }
@@ -162,7 +167,13 @@ function App() {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = language === 'EN' ? 'en-US' : 'es-ES';
+      const localeMap: Record<'EN' | 'ES' | 'FR' | 'DE', string> = {
+        EN: 'en-US',
+        ES: 'es-ES',
+        FR: 'fr-FR',
+        DE: 'de-DE',
+      };
+      utterance.lang = localeMap[language];
       window.speechSynthesis.speak(utterance);
     } else {
       alert('Text-to-speech is not supported in this browser.');
