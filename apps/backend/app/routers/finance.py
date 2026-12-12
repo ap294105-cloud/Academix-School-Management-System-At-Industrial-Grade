@@ -330,12 +330,16 @@ def get_asset_inventory(user: Dict[str, Any] = Depends(get_current_user)):
 
 @router.post("/api/finance/procurement/quote", status_code=201)
 def submit_procurement_quote(body: Dict[str, Any] = Body(...)):
-    vendor = body.get("vendorName")
-    particulars = body.get("particulars")
+    raw_vendor = body.get("vendorName")
+    raw_particulars = body.get("particulars")
+    vendor = raw_vendor.strip() if isinstance(raw_vendor, str) else ""
+    particulars = raw_particulars.strip() if isinstance(raw_particulars, str) else ""
     amount = body.get("amount")
     if not vendor or not particulars or amount is None:
         raise HTTPException(status_code=400, detail="Missing quotation details")
 
+    if isinstance(amount, bool):
+        raise HTTPException(status_code=400, detail="Quotation amount must be numeric")
     try:
         amount_val = float(amount)
     except (TypeError, ValueError):

@@ -218,6 +218,20 @@ class AcademicAndFinanceTests(unittest.TestCase):
             inv = db.fetch_one(conn, 'SELECT "amount" FROM "FeeInvoice" WHERE "id" = \'inv1\'')
         self.assertEqual(inv["amount"], 99.9)
 
+    def test_procurement_quote_validates_strings_and_rejects_bool_amount(self):
+        for bad in (
+            {"vendorName": "   ", "particulars": "Chairs", "amount": 500},
+            {"vendorName": "Acme", "particulars": ["Chairs"], "amount": 500},
+            {"vendorName": "Acme", "particulars": "Chairs", "amount": True},
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                finance.submit_procurement_quote(bad)
+            self.assertEqual(ctx.exception.status_code, 400)
+
+        created = finance.submit_procurement_quote({"vendorName": " Acme ", "particulars": " Lab Desks ", "amount": 1200})
+        self.assertEqual(created["vendorName"], "Acme")
+        self.assertEqual(created["particulars"], "Lab Desks")
+
 
 if __name__ == "__main__":
     unittest.main()
