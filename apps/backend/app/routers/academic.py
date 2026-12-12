@@ -69,26 +69,43 @@ def mark_attendance(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Dep
     date_str = body.get("date")
     records = body.get("attendanceRecords")
 
-    if not class_id or not date_str or not isinstance(records, list):
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    if not isinstance(class_id, str) or not class_id.strip() or not isinstance(date_str, str) or not date_str.strip() or not isinstance(records, list) or len(records) == 0:
+        raise HTTPException(status_code=400, detail="classId, date, and non-empty attendanceRecords are required")
 
+    class_id = class_id.strip()
+    date_str = date_str.strip()
     valid_statuses = {"PRESENT", "ABSENT", "LATE", "EXCUSED"}
     for rec in records:
-        if not isinstance(rec, dict) or not rec.get("studentId") or rec.get("status") not in valid_statuses:
+        if not isinstance(rec, dict) or not isinstance(rec.get("studentId"), str) or not rec["studentId"].strip() or rec.get("status") not in valid_statuses:
             raise HTTPException(status_code=400, detail="Each attendance record requires studentId and valid status")
+        if rec.get("remarks") is not None and not isinstance(rec.get("remarks"), str):
+            raise HTTPException(status_code=400, detail="Attendance remarks must be a string")
 
     date_ms = parse_date_to_ms(date_str)
 
     with get_db() as conn:
+        cls = fetch_one(conn, 'SELECT "id" FROM "Class" WHERE "id" = ?', (class_id,))
+        if not cls:
+            raise HTTPException(status_code=404, detail="Class not found")
+
+        students_by_id: Dict[str, Any] = {}
         for rec in records:
+            sid = rec["studentId"].strip()
+            student = get_student_with_user(conn, sid)
+            if not student:
+                raise HTTPException(status_code=404, detail=f"Student profile not found: {sid}")
+            students_by_id[sid] = student
+
+        for rec in records:
+            sid = rec["studentId"].strip()
             conn.execute(
                 'INSERT INTO "Attendance" ("id", "studentId", "classId", "date", "status", "remarks") VALUES (?, ?, ?, ?, ?, ?)',
-                (gen_id(), rec["studentId"], class_id, date_ms, rec["status"], rec.get("remarks")),
+                (gen_id(), sid, class_id, date_ms, rec["status"], rec.get("remarks")),
             )
 
         for rec in records:
             if rec.get("status") == "ABSENT":
-                student = get_student_with_user(conn, rec["studentId"])
+                student = students_by_id.get(rec["studentId"].strip())
                 if student and student.get("parentId"):
                     parent = fetch_one(conn, 'SELECT * FROM "ParentProfile" WHERE "id" = ?', (student["parentId"],))
                     if parent:
