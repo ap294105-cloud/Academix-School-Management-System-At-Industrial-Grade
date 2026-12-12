@@ -252,21 +252,23 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
   const exportToCSV = (data: any[], filename: string) => {
     if (data.length === 0) return;
     const headers = Object.keys(data[0]);
-    const rows = data.map(row => 
+    const rows = data.map(row =>
       headers.map(header => {
         const val = row[header];
-        const cleanVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
+        const cleanVal = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
         return `"${cleanVal.replace(/"/g, '""')}"`;
       }).join(',')
     );
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `${filename}.csv`);
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${filename}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   useEffect(() => {
@@ -285,20 +287,28 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
       const resStats = await fetch('/api/dashboard/stats', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const dataStats = await resStats.json();
-      setStats(dataStats);
+      if (resStats.ok) {
+        const dataStats = await resStats.json();
+        setStats(dataStats);
+      }
 
       const resFinance = await fetch('/api/finance/summary', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const dataFinance = await resFinance.json();
-      setFinanceSummary(dataFinance);
+      if (resFinance.ok) {
+        const dataFinance = await resFinance.json();
+        setFinanceSummary(dataFinance);
+      }
 
       const resClasses = await fetch('/api/academics/classes', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      const dataClasses = await resClasses.json();
-      setClassesList(dataClasses);
+      if (resClasses.ok) {
+        const dataClasses = await resClasses.json();
+        if (Array.isArray(dataClasses)) {
+          setClassesList(dataClasses);
+        }
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -311,8 +321,11 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
       const res = await fetch('/api/enterprise/expenses', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
-      setExpenses(list);
+      if (Array.isArray(list)) {
+        setExpenses(list);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -323,8 +336,11 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
       const res = await fetch('/api/enterprise/maintenance', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const list = await res.json();
-      setMaintenance(list);
+      if (Array.isArray(list)) {
+        setMaintenance(list);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -382,7 +398,7 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
 
   const handleUpdateTicketStatus = async (id: string, status: 'PENDING' | 'IN_PROGRESS' | 'RESOLVED') => {
     try {
-      await fetch(`/api/enterprise/maintenance/${id}`, {
+      const res = await fetch(`/api/enterprise/maintenance/${id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -390,7 +406,9 @@ export function AdminDashboard({ token, defaultSubTab = 'overview' }: AdminDashb
         },
         body: JSON.stringify({ status }),
       });
-      fetchMaintenance();
+      if (res.ok) {
+        fetchMaintenance();
+      }
     } catch (err) {
       console.error(err);
     }
