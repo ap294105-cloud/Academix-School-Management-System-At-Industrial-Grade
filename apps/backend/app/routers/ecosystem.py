@@ -93,7 +93,9 @@ def get_module_data(
         raise HTTPException(status_code=400, detail="Module name cannot be blank")
 
     cat = category.strip().upper()
-    template = CATEGORY_TEMPLATES.get(cat, CATEGORY_TEMPLATES["ACADEMIC"])
+    if cat not in CATEGORY_TEMPLATES:
+        cat = "ACADEMIC"
+    template = CATEGORY_TEMPLATES[cat]
 
     # Seed deterministic variation based on module name
     h = int(hashlib.md5(clean_name.encode("utf-8")).hexdigest()[:8], 16)
@@ -165,16 +167,25 @@ def execute_module_action(
     }
 
 
+def _clean_field(value: Any, default: str, field_name: str) -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise HTTPException(status_code=400, detail=f"{field_name} must be a string")
+    return value.strip() or default
+
+
 @router.post("/create-record")
 def create_module_record(
     body: Dict[str, Any] = Body(...),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    module_name = str(body.get("moduleName") or "Ecosystem Module").strip() or "Ecosystem Module"
-    category = str(body.get("category") or "ACADEMIC").strip().upper()
-    target = str(body.get("target") or "Default Entity").strip() or "Default Entity"
-    metric = str(body.get("metric") or "Operational Metric").strip() or "Operational Metric"
-    value = str(body.get("value") or "Standard Value").strip() or "Standard Value"
+    module_name = _clean_field(body.get("moduleName"), "Ecosystem Module", "moduleName")
+    raw_cat = _clean_field(body.get("category"), "ACADEMIC", "category").upper()
+    category = raw_cat if raw_cat in CATEGORY_TEMPLATES else "ACADEMIC"
+    target = _clean_field(body.get("target"), "Default Entity", "target")
+    metric = _clean_field(body.get("metric"), "Operational Metric", "metric")
+    value = _clean_field(body.get("value"), "Standard Value", "value")
 
     actor = user.get("email") or "ECOSYSTEM_DATABASE"
     with get_db() as conn:

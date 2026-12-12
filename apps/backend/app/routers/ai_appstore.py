@@ -64,10 +64,11 @@ def save_instance_config(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
     if user.get("role") != "ADMIN":
         raise HTTPException(status_code=403, detail="Only administrators can configure module instances")
 
-    pkg_id = body.get("packageId")
+    raw_pkg_id = body.get("packageId")
+    pkg_id = raw_pkg_id.strip() if isinstance(raw_pkg_id, str) else ""
     config_data = body.get("configData")
-    if not pkg_id or not config_data:
-        raise HTTPException(status_code=400, detail="Package ID and Configuration telemetry data are required")
+    if not pkg_id or not isinstance(config_data, dict) or not config_data:
+        raise HTTPException(status_code=400, detail="Package ID and Configuration telemetry data object are required")
 
     iid = gen_id()
     with get_db() as conn:
@@ -126,7 +127,8 @@ def execute_ai_command(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
     if user.get("role") != "ADMIN":
         raise HTTPException(status_code=403, detail="Only administrators can delegate execution authority to AI")
 
-    command = body.get("command")
+    raw_command = body.get("command")
+    command = raw_command.strip() if isinstance(raw_command, str) else ""
     if not command:
         raise HTTPException(status_code=400, detail="Command text is required")
 
@@ -148,8 +150,10 @@ def execute_ai_command(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = 
                     p = q["particulars"]
                     if p not in lowest or q["amount"] < lowest[p]["amount"]:
                         lowest[p] = q
-                for q in lowest.values():
-                    conn.execute('UPDATE "ProcurementQuote" SET "status" = \'APPROVED\' WHERE "id" = ?', (q["id"],))
+                approved_ids = {q["id"] for q in lowest.values()}
+                for q in quotes:
+                    next_status = "APPROVED" if q["id"] in approved_ids else "REJECTED"
+                    conn.execute('UPDATE "ProcurementQuote" SET "status" = ? WHERE "id" = ?', (next_status, q["id"]))
                 trace.append(f"[AI Autopilot] Approved {len(lowest)} lowest-priced procurement bids. Rejected sub-optimal vendor rates.")
             else:
                 trace.append("[AI Autopilot] No pending procurement bids to evaluate.")

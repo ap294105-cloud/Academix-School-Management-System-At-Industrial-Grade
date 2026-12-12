@@ -155,6 +155,32 @@ class EnterprisePhasesAndAiTests(unittest.TestCase):
         ok = phases.update_rbac_policies({"policies": [{"id": "pol1", "canRead": True, "canWrite": True}]}, user=admin)
         self.assertTrue(ok["success"])
 
+    def test_ai_procurement_rejects_losing_bids_and_ecosystem_category_normalization(self):
+        admin = {"id": "u-admin", "role": "ADMIN", "name": "Admin", "email": "admin@school.edu"}
+
+        with self.assertRaises(HTTPException) as ctx:
+            ai_appstore.execute_ai_command({"command": ["bad"]}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            ai_appstore.save_instance_config({"packageId": "pkg1", "configData": ["bad"]}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        res = ai_appstore.execute_ai_command({"command": "approve lowest procurement bids"}, user=admin)
+        self.assertTrue(res["success"])
+        with db.get_db() as conn:
+            q1 = db.fetch_one(conn, 'SELECT "status" FROM "ProcurementQuote" WHERE "id" = \'q1\'')
+            q2 = db.fetch_one(conn, 'SELECT "status" FROM "ProcurementQuote" WHERE "id" = \'q2\'')
+        self.assertEqual(q1["status"], "APPROVED")
+        self.assertEqual(q2["status"], "REJECTED")
+
+        eco = ecosystem.get_module_data(name="Test Module", category="UNKNOWN", user=admin)
+        self.assertEqual(eco["category"], "ACADEMIC")
+
+        with self.assertRaises(HTTPException) as ctx:
+            ecosystem.create_module_record({"target": ["bad"]}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
