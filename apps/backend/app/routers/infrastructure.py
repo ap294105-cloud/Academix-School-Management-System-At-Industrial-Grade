@@ -272,7 +272,8 @@ def broadcast_emergency(body: Dict[str, Any] = Body(...), user: Dict[str, Any] =
     if user.get("role") != "ADMIN":
         raise HTTPException(status_code=403, detail="Only admins can blast emergency broadcasts")
 
-    message = body.get("message")
+    raw_message = body.get("message")
+    message = raw_message.strip() if isinstance(raw_message, str) else ""
     if not message:
         raise HTTPException(status_code=400, detail="Message content is required")
 
@@ -445,16 +446,23 @@ def create_announcement(body: Dict[str, Any] = Body(...), user: Dict[str, Any] =
     if user.get("role") not in ("ADMIN", "TEACHER"):
         raise HTTPException(status_code=403, detail="Only administrators and faculty can post official announcements")
 
-    title = body.get("title")
-    content = body.get("content")
+    raw_title = body.get("title")
+    raw_content = body.get("content")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    content = raw_content.strip() if isinstance(raw_content, str) else ""
     if not title or not content:
         raise HTTPException(status_code=400, detail="title and content are required")
+
+    raw_cat = body.get("category")
+    category = "NEWS" if raw_cat is None else (raw_cat.strip().upper() if isinstance(raw_cat, str) else "")
+    if category not in ("NEWS", "ALERT", "PTA"):
+        raise HTTPException(status_code=400, detail="Invalid announcement category")
 
     aid = gen_id()
     with get_db() as conn:
         conn.execute(
             'INSERT INTO "Announcement" ("id", "title", "content", "authorRole", "category", "createdAt") VALUES (?, ?, ?, ?, ?, ?)',
-            (aid, title, content, user["role"], body.get("category") or "NEWS", now_ms()),
+            (aid, title, content, user["role"], category, now_ms()),
         )
         record = fetch_one(conn, 'SELECT * FROM "Announcement" WHERE "id" = ?', (aid,))
         return {"success": True, "announcement": record}

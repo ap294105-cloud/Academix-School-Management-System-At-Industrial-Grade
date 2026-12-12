@@ -167,6 +167,27 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
         self.assertEqual(teachers[0]["id"], "t1")
         self.assertEqual(teachers[0]["name"], "Prof John")
 
+    def test_broadcast_and_announcement_payload_validation(self):
+        admin = {"id": "u-admin", "role": "ADMIN", "email": "admin@school.edu"}
+        for bad in ({"message": "   "}, {"message": ["bad"]}):
+            with self.assertRaises(HTTPException) as ctx:
+                infrastructure.broadcast_emergency(bad, user=admin)
+            self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.create_announcement(
+                {"title": "Notice", "content": "Details", "category": "INVALID"},
+                user=admin,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        created = infrastructure.create_announcement(
+            {"title": " PTA Meet ", "content": " Friday 4PM ", "category": "pta"},
+            user=admin,
+        )
+        self.assertEqual(created["announcement"]["title"], "PTA Meet")
+        self.assertEqual(created["announcement"]["category"], "PTA")
+
 
 if __name__ == "__main__":
     unittest.main()
