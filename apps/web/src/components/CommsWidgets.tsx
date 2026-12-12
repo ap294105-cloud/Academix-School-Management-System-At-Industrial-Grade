@@ -25,7 +25,7 @@ export function EmergencyBroadcastWidget({ token }: WidgetProps) {
         body: JSON.stringify({ message })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      if (!res.ok) throw new Error(data?.error || data?.detail || 'Failed to dispatch broadcast');
       setSuccess(data);
       setMessage('');
     } catch (err: any) {
@@ -118,8 +118,11 @@ export function ConferenceSchedulerWidget({ token }: WidgetProps) {
       const res = await fetch('/api/comms/meetings', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setMeetings(data);
+      if (Array.isArray(data)) {
+        setMeetings(data);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -127,13 +130,15 @@ export function ConferenceSchedulerWidget({ token }: WidgetProps) {
 
   const fetchTeachers = async () => {
     try {
-      const res = await fetch('/api/academics/classes', { // fetch cohort info to resolve teachers
+      const res = await fetch('/api/comms/teachers', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      const resolvedTeachers = data.map((cls: any) => ({
-        id: cls.teacherId,
-        name: cls.teacher?.user?.name || 'Assigned Class Teacher'
+      if (!Array.isArray(data)) return;
+      const resolvedTeachers = data.map((t: any) => ({
+        id: t.id,
+        name: t.department ? `${t.name} (${t.department})` : t.name
       }));
       setTeachers(resolvedTeachers);
       if (resolvedTeachers.length > 0) {
@@ -152,6 +157,7 @@ export function ConferenceSchedulerWidget({ token }: WidgetProps) {
     try {
       // Find parent's student ID from stats to resolve child profile reference
       const statsRes = await fetch('/api/dashboard/stats', { headers: { Authorization: `Bearer ${token}` } });
+      if (!statsRes.ok) throw new Error('Unable to load linked student profile');
       const statsData = await statsRes.json();
       const studentId = statsData.children?.[0]?.id;
       if (!studentId) throw new Error('No child profile linked to parent account.');
@@ -172,7 +178,7 @@ export function ConferenceSchedulerWidget({ token }: WidgetProps) {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to book appointment');
+        throw new Error(data?.error || data?.detail || 'Failed to book appointment');
       }
 
       setSchedulerMsg('✅ Appointment confirmed successfully! Dispatched alert notification.');
