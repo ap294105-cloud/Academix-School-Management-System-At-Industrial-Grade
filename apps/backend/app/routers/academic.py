@@ -220,8 +220,10 @@ def create_syllabus(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Dep
     if user.get("role") != "TEACHER":
         raise HTTPException(status_code=403, detail="Only teachers can access this module")
 
-    subject = body.get("subject")
-    grade = body.get("grade")
+    raw_subject = body.get("subject")
+    raw_grade = body.get("grade")
+    subject = raw_subject.strip() if isinstance(raw_subject, str) else ""
+    grade = raw_grade.strip() if isinstance(raw_grade, str) else ""
     if not subject or not grade:
         raise HTTPException(status_code=400, detail="Subject and Grade are required")
 
@@ -301,8 +303,10 @@ def scan_plagiarism(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Dep
     if user.get("role") != "STUDENT":
         raise HTTPException(status_code=403, detail="Only students can submit assignments")
 
-    title = body.get("title")
-    text = body.get("text")
+    raw_title = body.get("title")
+    raw_text = body.get("text")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    text = raw_text.strip() if isinstance(raw_text, str) else ""
     if not title or not text:
         raise HTTPException(status_code=400, detail="Title and content text are required")
 
@@ -391,12 +395,20 @@ def get_learning_path(user: Dict[str, Any] = Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="Student not found")
 
         marks = fetch_all(conn, 'SELECT * FROM "Mark" WHERE "studentId" = ?', (student["id"],))
-        low_subjects = []
+        low_subjects: List[str] = []
+        ratios: List[float] = []
         for m in marks:
-            if m["maxScore"] and (m["score"] / m["maxScore"]) < 0.8:
-                subj = fetch_one(conn, 'SELECT "name" FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
-                if subj:
-                    low_subjects.append(subj["name"])
+            score_val = m.get("score")
+            max_val = m.get("maxScore")
+            if score_val is not None and max_val and max_val > 0:
+                ratio = score_val / max_val
+                ratios.append(ratio)
+                if ratio < 0.8:
+                    subj = fetch_one(conn, 'SELECT "name" FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
+                    if subj and subj["name"] not in low_subjects:
+                        low_subjects.append(subj["name"])
+
+        gpa_score = round((sum(ratios) / len(ratios)) * 4.0, 2) if ratios else 0.0
 
         if not low_subjects:
             recommendations = [
@@ -408,7 +420,7 @@ def get_learning_path(user: Dict[str, Any] = Depends(get_current_user)):
                 f"⚠️ Review recommendation for {sub}: Complete worksheet 'Remedial {sub} foundations exercise' and view matching standard textbooks chapters."
                 for sub in low_subjects
             ]
-        return {"gpaScore": 3.9, "recommendations": recommendations}
+        return {"gpaScore": gpa_score, "recommendations": recommendations}
 
 
 # --- Phase 4: Quizzes & Library ---
