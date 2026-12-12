@@ -1,0 +1,111 @@
+import os
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+if "jwt" not in sys.modules:
+    jwt_stub = types.ModuleType("jwt")
+    jwt_stub.encode = lambda payload, secret, algorithm="HS256": f"stub.{payload.get('id', '')}"
+    jwt_stub.decode = lambda token, secret, algorithms=None: {"id": "u1", "role": "ADMIN"}
+    sys.modules["jwt"] = jwt_stub
+
+if "bcrypt" not in sys.modules:
+    bcrypt_stub = types.ModuleType("bcrypt")
+    bcrypt_stub.checkpw = lambda plain, hashed: plain == hashed
+    sys.modules["bcrypt"] = bcrypt_stub
+
+from app import db  # noqa: E402
+from app.routers import dashboard, infrastructure  # noqa: E402
+
+
+class InfrastructureAndDashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmpdir.name, "test_infra.db")
+        conn = sqlite3.connect(self.db_path)
+        conn.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE "User" ("id" TEXT PRIMARY KEY, "email" TEXT, "passwordHash" TEXT, "name" TEXT, "role" TEXT, "createdAt" INTEGER);
+            CREATE TABLE "TeacherProfile" ("id" TEXT PRIMARY KEY, "userId" TEXT, "employeeId" TEXT, "department" TEXT);
+            CREATE TABLE "ParentProfile" ("id" TEXT PRIMARY KEY, "userId" TEXT, "phone" TEXT);
+            CREATE TABLE "Class" ("id" TEXT PRIMARY KEY, "name" TEXT, "section" TEXT, "teacherId" TEXT);
+            CREATE TABLE "StudentProfile" ("id" TEXT PRIMARY KEY, "userId" TEXT, "admissionNo" TEXT, "classId" TEXT, "parentId" TEXT);
+            CREATE TABLE "Subject" ("id" TEXT PRIMARY KEY, "name" TEXT, "code" TEXT);
+            CREATE TABLE "Mark" ("id" TEXT PRIMARY KEY, "studentId" TEXT, "subjectId" TEXT, "examType" TEXT, "score" REAL, "maxScore" REAL, "date" INTEGER);
+            CREATE TABLE "Attendance" ("id" TEXT PRIMARY KEY, "studentId" TEXT, "classId" TEXT, "date" INTEGER, "status" TEXT, "remarks" TEXT);
+            CREATE TABLE "FeeInvoice" ("id" TEXT PRIMARY KEY, "studentId" TEXT, "amount" REAL, "dueDate" INTEGER, "status" TEXT, "description" TEXT, "paidAt" INTEGER, "transactionId" TEXT);
+            CREATE TABLE "Notification" ("id" TEXT PRIMARY KEY, "userId" TEXT, "title" TEXT, "message" TEXT, "isRead" INTEGER, "createdAt" INTEGER);
+            CREATE TABLE "AuditLog" ("id" TEXT PRIMARY KEY, "action" TEXT, "performedBy" TEXT, "details" TEXT, "timestamp" INTEGER);
+            CREATE TABLE "BiometricLog" ("id" TEXT PRIMARY KEY, "studentId" TEXT, "timestamp" INTEGER, "gate" TEXT);
+            CREATE TABLE "DisciplinaryIncident" ("id" TEXT PRIMARY KEY, "studentId" TEXT, "teacherId" TEXT, "severity" TEXT, "description" TEXT, "actionTaken" TEXT, "status" TEXT, "createdAt" INTEGER);
+            CREATE TABLE "ParentTeacherMeeting" ("id" TEXT PRIMARY KEY, "parentId" TEXT, "teacherId" TEXT, "studentId" TEXT, "date" INTEGER, "timeSlot" TEXT, "status" TEXT);
+            CREATE TABLE "Announcement" ("id" TEXT PRIMARY KEY, "title" TEXT, "content" TEXT, "authorRole" TEXT, "category" TEXT, "createdAt" INTEGER);
+
+            INSERT INTO "User" VALUES ('u-admin', 'admin@school.edu', 'h', 'Admin', 'ADMIN', 1700000000000);
+            INSERT INTO "User" VALUES ('u-teach', 'teach@school.edu', 'h', 'Prof John', 'TEACHER', 1700000000000);
+            INSERT INTO "User" VALUES ('u-stu', 'stu@school.edu', 'h', 'Alice', 'STUDENT', 1700000000000);
+            INSERT INTO "User" VALUES ('u-par', 'par@school.edu', 'h', 'Bob Parent', 'PARENT', 1700000000000);
+
+            INSERT INTO "TeacherProfile" VALUES ('t1', 'u-teach', 'EMP-1', 'Math');
+            INSERT INTO "ParentProfile" VALUES ('p1', 'u-par', '555-0100');
+            INSERT INTO "Class" VALUES ('c1', 'Grade 10', 'A', 't1');
+            INSERT INTO "StudentProfile" VALUES ('s1', 'u-stu', 'ADM-001', 'c1', 'p1');
+            INSERT INTO "Subject" VALUES ('sub1', 'Mathematics', 'MATH-101');
+
+            INSERT INTO "ParentTeacherMeeting" VALUES ('m1', 'p1', 't1', 's1', 1700000000000, '14:30', 'BOOKED');
+            INSERT INTO "DisciplinaryIncident" VALUES ('inc1', 's1', 't1', 'MEDIUM', 'Late arrival', 'Counselor review scheduled', 'PENDING', 1700000000000);
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        @contextmanager
+        def fake_get_db():
+            c = sqlite3.connect(self.db_path)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys = ON")
+            try:
+                yield c
+                c.commit()
+            except Exception:
+                c.rollback()
+                raise
+            finally:
+                c.close()
+
+        self.patchers = [
+            patch.object(db, "get_db", side_effect=fake_get_db),
+            patch.object(infrastructure, "get_db", side_effect=fake_get_db),
+            patch.object(dashboard, "get_db", side_effect=fake_get_db),
+        ]
+        for p in self.patchers:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patchers:
+            p.stop()
+        self.tmpdir.cleanup()
+
+    def test_get_meetings_blocks_student_idor_and_allows_admin(self):
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.get_meetings(user={"id": "u-stu", "role": "STUDENT"})
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        meetings = infrastructure.get_meetings(user={"id": "u-admin", "role": "ADMIN"})
+        self.assertEqual(len(meetings), 1)
+        self.assertEqual(meetings[0]["id"], "m1")
+
+
+if __name__ == "__main__":
+    unittest.main()

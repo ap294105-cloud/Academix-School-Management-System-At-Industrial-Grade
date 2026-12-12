@@ -367,6 +367,9 @@ def get_meetings(user: Dict[str, Any] = Depends(get_current_user)):
                 m["student"] = get_student_with_user(conn, m["studentId"])
             return items
 
+        if user.get("role") != "ADMIN":
+            raise HTTPException(status_code=403, detail="Forbidden: Insufficient privileges")
+
         items = fetch_all(conn, 'SELECT * FROM "ParentTeacherMeeting" ORDER BY "date" ASC')
         for m in items:
             m["parent"] = get_parent_with_user(conn, m["parentId"])
