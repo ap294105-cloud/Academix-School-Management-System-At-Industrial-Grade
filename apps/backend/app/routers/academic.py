@@ -445,27 +445,47 @@ def create_quiz(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
     if user.get("role") != "TEACHER":
         raise HTTPException(status_code=403, detail="Only teachers can build quizzes")
 
-    title = body.get("title")
-    class_id = body.get("classId")
+    raw_title = body.get("title")
+    raw_class_id = body.get("classId")
     questions = body.get("questions")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    class_id = raw_class_id.strip() if isinstance(raw_class_id, str) else ""
     if not title or not class_id or not isinstance(questions, list) or len(questions) == 0:
         raise HTTPException(status_code=400, detail="title, classId, and non-empty questions array are required")
 
+    cleaned_questions = []
     for q in questions:
-        if not isinstance(q, dict) or not q.get("question") or not isinstance(q.get("options"), list) or q.get("answer") is None:
-            raise HTTPException(status_code=400, detail="Each question requires question text, options list, and answer")
+        if not isinstance(q, dict):
+            raise HTTPException(status_code=400, detail="Each question must be an object")
+        q_text = q.get("question").strip() if isinstance(q.get("question"), str) else ""
+        opts = q.get("options")
+        ans = q.get("answer")
+        if (
+            not q_text
+            or not isinstance(opts, list)
+            or len(opts) == 0
+            or not all(isinstance(o, str) and o.strip() for o in opts)
+            or not isinstance(ans, str)
+            or ans not in opts
+        ):
+            raise HTTPException(status_code=400, detail="Each question requires question text, non-empty options list, and an answer matching one of the options")
+        cleaned_questions.append({"question": q_text, "options": opts, "answer": ans})
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
         if not teacher:
             raise HTTPException(status_code=404, detail="Teacher profile not found")
 
+        cls = fetch_one(conn, 'SELECT "id" FROM "Class" WHERE "id" = ?', (class_id,))
+        if not cls:
+            raise HTTPException(status_code=404, detail="Class not found")
+
         quiz_id = gen_id()
         conn.execute(
             'INSERT INTO "Quiz" ("id", "teacherId", "classId", "title", "createdAt") VALUES (?, ?, ?, ?, ?)',
             (quiz_id, teacher["id"], class_id, title, now_ms()),
         )
-        for q in questions:
+        for q in cleaned_questions:
             conn.execute(
                 'INSERT INTO "Question" ("id", "quizId", "question", "options", "answer") VALUES (?, ?, ?, ?, ?)',
                 (gen_id(), quiz_id, q["question"], json.dumps(q["options"]), q["answer"]),
@@ -565,6 +585,19 @@ def checkout_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depen
         book = fetch_one(conn, 'SELECT * FROM "Book" WHERE "id" = ?', (book_id,))
         if not book:
             raise HTTPException(status_code=404, detail="Book not found")
+        already = fetch_one(
+            conn,
+            'SELECT "id" FROM "BookCheckout" WHERE "bookId" = ? AND "studentId" = ? AND "status" = \'ACTIVE\'',
+            (book_id, student["id"]),
+        )
+        if already:
+            raise HTTPException(status_code=400, detail="You already have an active checkout for this book")
+        active_count = conn.execute(
+            'SELECT COUNT(*) FROM "BookCheckout" WHERE "studentId" = ? AND "status" = \'ACTIVE\'',
+            (student["id"],),
+        ).fetchone()[0]
+        if active_count >= 3:
+            raise HTTPException(status_code=400, detail="Borrow limit exceeded: maximum 3 active books allowed")
         cur = conn.execute('UPDATE "Book" SET "quantity" = "quantity" - 1 WHERE "id" = ? AND "quantity" > 0', (book_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=400, detail="Copy not available currently")
@@ -596,13 +629,13 @@ def return_book(body: Dict[str, Any] = Body(...), user: Dict[str, Any] = Depends
             raise HTTPException(status_code=404, detail="Checkout log not found")
         if log["studentId"] != student["id"]:
             raise HTTPException(status_code=403, detail="Forbidden: Cannot return another student's book")
-        if log.get("status") != "ACTIVE":
+        cur = conn.execute(
+            'UPDATE "BookCheckout" SET "status" = \'RETURNED\', "returnDate" = ? WHERE "id" = ? AND "status" = \'ACTIVE\'',
+            (now_ms(), checkout_id),
+        )
+        if cur.rowcount == 0:
             raise HTTPException(status_code=400, detail="Book has already been returned")
 
         conn.execute('UPDATE "Book" SET "quantity" = "quantity" + 1 WHERE "id" = ?', (log["bookId"],))
-        conn.execute(
-            'UPDATE "BookCheckout" SET "status" = \'RETURNED\', "returnDate" = ? WHERE "id" = ?',
-            (now_ms(), checkout_id),
-        )
         updated = fetch_one(conn, 'SELECT * FROM "BookCheckout" WHERE "id" = ?', (checkout_id,))
         return {"success": True, "checkout": updated}
