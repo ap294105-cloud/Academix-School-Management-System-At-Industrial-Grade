@@ -22,6 +22,7 @@ export function TeacherConsultationWidget({ token }: WidgetProps) {
       const res = await fetch('/api/comms/meetings', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data)) setMeetings(data);
     } catch (err) {
@@ -33,11 +34,12 @@ export function TeacherConsultationWidget({ token }: WidgetProps) {
 
   if (loading) return <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Loading consultation schedule registry...</div>;
 
-  const now = new Date();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
   const filtered = meetings.filter(m => {
     if (filterMode === 'ALL') return true;
     const meetDate = new Date(m.date);
-    return meetDate >= new Date(now.setHours(0,0,0,0));
+    return meetDate >= startOfToday;
   });
 
   return (

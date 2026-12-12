@@ -4,6 +4,15 @@ interface AppStoreHubProps {
   token: string;
 }
 
+function safeParseJson<T>(raw: string | undefined | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export function AppStoreHub({ token }: AppStoreHubProps) {
   const [packages, setPackages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,8 +40,11 @@ export function AppStoreHub({ token }: AppStoreHubProps) {
       const res = await fetch('/api/appstore/packages', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const data = await res.json();
-      setPackages(data);
+      if (Array.isArray(data)) {
+        setPackages(data);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -79,7 +91,7 @@ export function AppStoreHub({ token }: AppStoreHubProps) {
         body: JSON.stringify({ prompt: promptInput })
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      if (!res.ok) throw new Error(data?.error || data?.detail || 'Compilation failed');
 
       setCompilationSuccess(`🎉 Feature compiled and installed: "${data.name}"!`);
       setPromptInput('');
@@ -296,7 +308,7 @@ export function AppStoreHub({ token }: AppStoreHubProps) {
 
             <form onSubmit={handleSaveSandboxConfig}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
-                {JSON.parse(activeSandboxPkg.configSchema || '[]').map((field: any) => (
+                {safeParseJson<any[]>(activeSandboxPkg.configSchema, []).map((field: any) => (
                   <div key={field.name} className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label" style={{ fontSize: '0.8rem' }}>{field.label}</label>
                     <input
@@ -322,7 +334,7 @@ export function AppStoreHub({ token }: AppStoreHubProps) {
               <div style={{ marginTop: '1.5rem', background: 'rgba(0,0,0,0.4)', padding: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', textTransform: 'uppercase', marginBottom: '0.4rem' }}>🏃 Telemetry Signal Feed</span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.75rem' }}>
-                  {Object.entries(JSON.parse(activeSandboxPkg.instances[0].configData)).map(([k, v]: any) => (
+                  {Object.entries(safeParseJson<Record<string, any>>(activeSandboxPkg.instances[0].configData, {})).map(([k, v]: any) => (
                     <div key={k} style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--text-secondary)' }}>{k}:</span>
                       <strong style={{ color: 'var(--success)' }}>{v}</strong>
