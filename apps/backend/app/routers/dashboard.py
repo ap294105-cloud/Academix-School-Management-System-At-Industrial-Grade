@@ -115,6 +115,15 @@ def get_dashboard_stats(user: Dict[str, Any] = Depends(get_current_user)):
                 m["subject"] = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
 
             fee_invoices = fetch_all(conn, 'SELECT * FROM "FeeInvoice" WHERE "studentId" = ? ORDER BY "dueDate" ASC', (student["id"],))
+            outstanding_fees = round(
+                sum((i.get("amount") or 0) for i in fee_invoices if i.get("status") != "PAID"),
+                2,
+            )
+            recent_grade = (
+                f"{marks[0]['score']}/{marks[0]['maxScore']}"
+                if marks and marks[0].get("score") is not None and marks[0].get("maxScore") is not None
+                else "N/A"
+            )
 
             return {
                 "role": "STUDENT",
@@ -127,7 +136,8 @@ def get_dashboard_stats(user: Dict[str, Any] = Depends(get_current_user)):
                 "stats": {
                     "attendanceRate": att_rate,
                     "unpaidInvoicesCount": sum(1 for i in fee_invoices if i.get("status") != "PAID"),
-                    "recentGrade": f"{marks[0]['score']}/{marks[0]['maxScore']}" if marks and marks[0].get("score") is not None else "N/A",
+                    "outstandingFees": outstanding_fees,
+                    "recentGrade": recent_grade,
                 },
                 "attendance": attendance,
                 "marks": marks,
@@ -149,7 +159,7 @@ def get_dashboard_stats(user: Dict[str, Any] = Depends(get_current_user)):
                 present_att = sum(1 for a in att if a.get("status") in ("PRESENT", "LATE"))
                 att_rate = round((present_att / total_att) * 100) if total_att > 0 else 100
 
-                marks = fetch_all(conn, 'SELECT * FROM "Mark" WHERE "studentId" = ?', (s["id"],))
+                marks = fetch_all(conn, 'SELECT * FROM "Mark" WHERE "studentId" = ? ORDER BY "date" DESC', (s["id"],))
                 marks_out = []
                 for m in marks:
                     subj = fetch_one(conn, 'SELECT * FROM "Subject" WHERE "id" = ?', (m["subjectId"],))
@@ -164,8 +174,8 @@ def get_dashboard_stats(user: Dict[str, Any] = Depends(get_current_user)):
                         }
                     )
 
-                invoices = fetch_all(conn, 'SELECT * FROM "FeeInvoice" WHERE "studentId" = ?', (s["id"],))
-                outstanding = sum(f["amount"] for f in invoices if f.get("status") != "PAID")
+                invoices = fetch_all(conn, 'SELECT * FROM "FeeInvoice" WHERE "studentId" = ? ORDER BY "dueDate" ASC', (s["id"],))
+                outstanding = round(sum((f.get("amount") or 0) for f in invoices if f.get("status") != "PAID"), 2)
 
                 children_data.append(
                     {
