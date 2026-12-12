@@ -153,6 +153,20 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
         self.assertTrue(res["success"])
         self.assertIn("1 student biometric records", res["message"])
 
+    def test_book_meeting_validates_teacher_existence_and_lists_teachers(self):
+        parent = {"id": "u-par", "role": "PARENT", "email": "par@school.edu"}
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.book_meeting(
+                {"studentId": "s1", "teacherId": "missing-t", "date": "2026-12-20", "timeSlot": "09:00"},
+                user=parent,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
+        teachers = infrastructure.list_consultation_teachers(user=parent)
+        self.assertEqual(len(teachers), 1)
+        self.assertEqual(teachers[0]["id"], "t1")
+        self.assertEqual(teachers[0]["name"], "Prof John")
+
 
 if __name__ == "__main__":
     unittest.main()
