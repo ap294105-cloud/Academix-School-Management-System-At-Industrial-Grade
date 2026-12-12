@@ -139,6 +139,20 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
         self.assertEqual(created["severity"], "HIGH")
         self.assertEqual(created["description"], "Lab safety issue")
 
+    def test_upload_biometric_csv_guards_type_and_blank_fields(self):
+        admin = {"id": "u-admin", "role": "ADMIN", "email": "admin@school.edu"}
+        for bad_payload in ({"csvText": ["bad"]}, {"csvText": "   "}):
+            with self.assertRaises(HTTPException) as ctx:
+                infrastructure.upload_biometric_csv(bad_payload, user=admin)
+            self.assertEqual(ctx.exception.status_code, 400)
+
+        res = infrastructure.upload_biometric_csv(
+            {"csvText": "admissionNo,timestamp,gate\nADM-001,2026-06-30T08:15:00Z, \nADM-001,2026-06-30T08:15:00Z,North Gate"},
+            user=admin,
+        )
+        self.assertTrue(res["success"])
+        self.assertIn("1 student biometric records", res["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

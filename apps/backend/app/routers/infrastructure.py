@@ -31,7 +31,7 @@ def upload_biometric_csv(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
         raise HTTPException(status_code=403, detail="Admin permission required to parse logs")
 
     csv_text = body.get("csvText")
-    if not csv_text:
+    if not isinstance(csv_text, str) or not csv_text.strip():
         raise HTTPException(status_code=400, detail="CSV file text stream is required")
 
     imported = 0
@@ -45,6 +45,8 @@ def upload_biometric_csv(body: Dict[str, Any] = Body(...), user: Dict[str, Any] 
                 continue
 
             admission_no, time_str, gate = parts[0].strip(), parts[1].strip(), parts[2].strip()
+            if not admission_no or not time_str or not gate:
+                continue
             student = fetch_one(conn, 'SELECT * FROM "StudentProfile" WHERE "admissionNo" = ?', (admission_no,))
             if not student:
                 continue
