@@ -18,7 +18,7 @@ Python FastAPI backend powering the Academix School Management System, using SQL
 - **`academic.py`** — Classes, attendance, marks, syllabi, plagiarism analytics, leaderboard, quizzes, and library book checkouts/returns.
 - **`finance.py`** — Student fee invoices (role/ownership-scoped), payments, summaries, fee waivers, payroll, asset depreciation, and procurement quotes.
 - **`enterprise.py`** — Faculty leave requests, lesson plans, facility maintenance tickets, cafeteria pre-orders, events, and expenses.
-- **`infrastructure.py`** — Biometric CSV import, disciplinary incidents, IoT relay telemetry/controls, emergency broadcasts, parent-teacher meetings, and announcements.
+- **`infrastructure.py`** — Biometric CSV import, disciplinary incidents, IoT relay telemetry/controls, emergency broadcasts, parent-teacher meetings, consultation teacher listing (`/api/comms/teachers`), and announcements.
 - **`ai_appstore.py`** — EduOS AppStore package install/config/compile and AI Director execution/audit endpoints.
 - **`phases.py`** — Student medical records (staff/owner-scoped), resource requisitions, faculty development credits, and RBAC policy matrix.
 - **`ecosystem.py`** — Ecosystem module telemetry, validated actions, and record creation with audit trails.
@@ -34,6 +34,8 @@ uvicorn app.main:app --reload --port 5000
 ```
 
 ## Running Unit Tests
+
+Test suites under `tests/` cover database/auth helpers (`test_db_and_auth.py`), router guards (`test_router_guards.py`), infrastructure and dashboard stats (`test_infrastructure_and_dashboard.py`), academics and finance (`test_academic_and_finance.py`), and enterprise, phases, AI, and ecosystem endpoints (`test_enterprise_phases_ai.py`).
 
 ```bash
 cd apps/backend
