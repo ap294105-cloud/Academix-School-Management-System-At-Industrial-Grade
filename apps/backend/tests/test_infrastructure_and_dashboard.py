@@ -106,6 +106,16 @@ class InfrastructureAndDashboardTests(unittest.TestCase):
         self.assertEqual(len(meetings), 1)
         self.assertEqual(meetings[0]["id"], "m1")
 
+    def test_update_incident_status_preserves_existing_action_taken(self):
+        admin = {"id": "u-admin", "role": "ADMIN", "email": "admin@school.edu"}
+        updated = infrastructure.update_incident_status("inc1", {"status": "RESOLVED"}, user=admin)
+        self.assertEqual(updated["status"], "RESOLVED")
+        self.assertEqual(updated["actionTaken"], "Counselor review scheduled")
+
+        with self.assertRaises(HTTPException) as ctx:
+            infrastructure.update_incident_status("inc1", {"status": "RESOLVED", "actionTaken": "   "}, user=admin)
+        self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

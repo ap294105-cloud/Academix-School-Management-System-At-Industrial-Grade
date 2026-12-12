@@ -152,17 +152,24 @@ def update_incident_status(incident_id: str, body: Dict[str, Any] = Body(...), u
         raise HTTPException(status_code=403, detail="Access denied")
 
     status = body.get("status")
+    has_action = "actionTaken" in body and body.get("actionTaken") is not None
     action_taken = body.get("actionTaken")
     if status not in ("PENDING", "RESOLVED", "ESCALATED", "DISMISSED"):
         raise HTTPException(status_code=400, detail="Invalid incident status")
+    if has_action:
+        if not isinstance(action_taken, str) or not action_taken.strip():
+            raise HTTPException(status_code=400, detail="actionTaken must be a non-empty string")
+        action_taken = action_taken.strip()
     with get_db() as conn:
+        existing = fetch_one(conn, 'SELECT * FROM "DisciplinaryIncident" WHERE "id" = ?', (incident_id,))
+        if not existing:
+            raise HTTPException(status_code=404, detail="Incident not found")
+        next_action = action_taken if has_action else existing.get("actionTaken")
         conn.execute(
             'UPDATE "DisciplinaryIncident" SET "status" = ?, "actionTaken" = ? WHERE "id" = ?',
-            (status, action_taken, incident_id),
+            (status, next_action, incident_id),
         )
         incident = fetch_one(conn, 'SELECT * FROM "DisciplinaryIncident" WHERE "id" = ?', (incident_id,))
-        if not incident:
-            raise HTTPException(status_code=404, detail="Incident not found")
         student = get_student_with_user(conn, incident["studentId"])
         incident["student"] = student
 
