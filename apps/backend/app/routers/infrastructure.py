@@ -94,13 +94,23 @@ def create_disciplinary_incident(body: Dict[str, Any] = Body(...), user: Dict[st
     student_id = body.get("studentId")
     severity = body.get("severity")
     description = body.get("description")
-    if not student_id or not severity or not description:
-        raise HTTPException(status_code=400, detail="Missing parameters")
+    if not isinstance(student_id, str) or not student_id.strip() or not isinstance(severity, str) or not isinstance(description, str) or not description.strip():
+        raise HTTPException(status_code=400, detail="studentId, severity, and non-empty description are required")
+
+    student_id = student_id.strip()
+    severity = severity.strip().upper()
+    description = description.strip()
+    if severity not in ("LOW", "MEDIUM", "HIGH", "CRITICAL"):
+        raise HTTPException(status_code=400, detail="Invalid severity level")
 
     with get_db() as conn:
         teacher = fetch_one(conn, 'SELECT * FROM "TeacherProfile" WHERE "userId" = ?', (user["id"],))
         if not teacher:
             raise HTTPException(status_code=404, detail="Teacher not found")
+
+        student = get_student_with_user(conn, student_id)
+        if not student:
+            raise HTTPException(status_code=404, detail="Student profile not found")
 
         iid = gen_id()
         conn.execute(
@@ -108,7 +118,6 @@ def create_disciplinary_incident(body: Dict[str, Any] = Body(...), user: Dict[st
             (iid, student_id, teacher["id"], severity, description, "Awaiting Administrator / Counselor Review", "PENDING", now_ms()),
         )
         incident = fetch_one(conn, 'SELECT * FROM "DisciplinaryIncident" WHERE "id" = ?', (iid,))
-        student = get_student_with_user(conn, student_id)
         incident["student"] = student
 
         admins = fetch_all(conn, 'SELECT "id" FROM "User" WHERE "role" = \'ADMIN\'')
