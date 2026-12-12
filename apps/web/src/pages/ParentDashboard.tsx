@@ -84,6 +84,7 @@ export function ParentDashboard({ token }: ParentDashboardProps) {
       const res = await fetch('/api/dashboard/stats', {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) return;
       const parentData = await res.json();
       setData(parentData);
     } catch (err) {
@@ -106,7 +107,10 @@ export function ParentDashboard({ token }: ParentDashboardProps) {
         body: JSON.stringify({ invoiceId })
       });
 
-      if (!res.ok) throw new Error('Payment failed');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || errData?.detail || 'Payment failed');
+      }
 
       setPaymentSuccessMessage('🎉 Payment processed successfully! Receipt generated.');
       setPayingInvoice(null);
@@ -129,8 +133,16 @@ export function ParentDashboard({ token }: ParentDashboardProps) {
   const children = data?.children || [];
   const currentChild = children[selectedChildIndex];
 
-  // Progression analytics (mock values derived dynamically)
-  const gpa = currentChild ? 3.9 : 0.0;
+  // Progression analytics derived from current child's marks
+  const validMarks = (currentChild?.marks || []).filter(
+    (m: any) => typeof m.score === 'number' && typeof m.maxScore === 'number' && m.maxScore > 0
+  );
+  const gpa =
+    validMarks.length > 0
+      ? Number(
+          ((validMarks.reduce((acc: number, m: any) => acc + m.score / m.maxScore, 0) / validMarks.length) * 4.0).toFixed(2)
+        )
+      : 0.0;
   const isScholarshipEligible = gpa >= 3.8;
 
   return (
@@ -283,7 +295,7 @@ export function ParentDashboard({ token }: ParentDashboardProps) {
                             </tr>
                           ) : (
                             currentChild.marks.map((m: any) => {
-                              const rate = Math.round((m.score / m.maxScore) * 100);
+                              const rate = m.maxScore > 0 ? Math.round((m.score / m.maxScore) * 100) : 0;
                               return (
                                 <tr key={m.id}>
                                   <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{m.subject}</td>
@@ -421,7 +433,7 @@ export function ParentDashboard({ token }: ParentDashboardProps) {
                       }, []).map((row: any, index: number) => {
                         const sumScore = row.scores.reduce((a: number, b: number) => a + b, 0);
                         const sumMax = row.maxes.reduce((a: number, b: number) => a + b, 0);
-                        const percentage = Math.round((sumScore / sumMax) * 100);
+                        const percentage = sumMax > 0 ? Math.round((sumScore / sumMax) * 100) : 0;
 
                         return (
                           <tr key={index}>
