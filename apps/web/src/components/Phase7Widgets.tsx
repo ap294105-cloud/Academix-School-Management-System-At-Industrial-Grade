@@ -33,14 +33,23 @@ export function BillingInvoicingDeskWidget({ token }: WidgetProps) {
     try {
       setLoading(true);
       
-      // Seed default list of students to select from
-      const defaultStudents = [
-        { id: 'student-alice-id', name: 'Alice Smith (ADM-2026-001)' },
-        { id: 'student-bob-id', name: 'Bob Jones (ADM-2026-002)' }
-      ];
-      setStudents(defaultStudents);
-      setTargetStudentId(defaultStudents[0].id);
-      setWaiverStudentId(defaultStudents[0].id);
+      const headers = { Authorization: `Bearer ${token}` };
+      const classesRes = await fetch('/api/academics/classes', { headers });
+      const classes = classesRes.ok ? await classesRes.json() : [];
+      const rosters = await Promise.all(
+        (Array.isArray(classes) ? classes : []).map(async (c: any) => {
+          const r = await fetch(`/api/academics/classes/${c.id}/students`, { headers });
+          return r.ok ? await r.json() : [];
+        })
+      );
+      const list = rosters
+        .flat()
+        .map((s: any) => ({ id: s.id, name: `${s.user?.name || 'Student'} (${s.admissionNo})` }));
+      setStudents(list);
+      if (list.length > 0) {
+        setTargetStudentId(list[0].id);
+        setWaiverStudentId(list[0].id);
+      }
     } catch (err) {
       console.error(err);
     } finally {
