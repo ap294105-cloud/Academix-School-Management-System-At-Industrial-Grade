@@ -206,6 +206,7 @@ export function QuizTakerWidget({ token }: { token: string }) {
   // Timer states
   const [timeLeft, setTimeLeft] = useState(90);
   const timerRef = useRef<any>(null);
+  const answersRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     fetchQuizzes();
@@ -219,20 +220,21 @@ export function QuizTakerWidget({ token }: { token: string }) {
     if (activeQuiz && !result) {
       setTimeLeft(90);
       timerRef.current = setInterval(() => {
-        setTimeLeft(prev => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current);
-            autoSubmitQuiz();
-            return 0;
-          }
-          return prev - 1;
-        });
+        setTimeLeft(prev => (prev <= 1 ? 0 : prev - 1));
       }, 1000);
     }
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [activeQuiz, result]);
+
+  // Auto-submit once when the countdown reaches zero (uses latest answers via ref)
+  useEffect(() => {
+    if (activeQuiz && !result && timeLeft === 0) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      handleSubmit();
+    }
+  }, [timeLeft]);
 
   const fetchQuizzes = async () => {
     try {
@@ -250,10 +252,8 @@ export function QuizTakerWidget({ token }: { token: string }) {
   };
 
   const handleSelectOption = (qId: string, option: string) => {
-    setAnswers(prev => ({
-      ...prev,
-      [qId]: option
-    }));
+    answersRef.current = { ...answersRef.current, [qId]: option };
+    setAnswers(answersRef.current);
   };
 
   const handleSubmit = async () => {
@@ -269,7 +269,7 @@ export function QuizTakerWidget({ token }: { token: string }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ submissions: answers })
+        body: JSON.stringify({ submissions: answersRef.current })
       });
       const data = await res.json();
       if (res.ok) {
@@ -284,11 +284,7 @@ export function QuizTakerWidget({ token }: { token: string }) {
     }
   };
 
-  const autoSubmitQuiz = () => {
-    handleSubmit();
-  };
-
-  if (loading) return <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Loading active quizzes...</div>;
+  const handleSubmit = async () => {  if (loading) return <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Loading active quizzes...</div>;
 
   return (
     <div className="glass-card" style={{ padding: '1.5rem' }}>
@@ -305,7 +301,7 @@ export function QuizTakerWidget({ token }: { token: string }) {
                     <strong style={{ fontSize: '0.9rem', color: 'var(--primary)' }}>{q.title}</strong>
                     <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2' }}>MCQs Count: {q.questions?.length}</span>
                   </div>
-                  <button className="btn btn-primary" style={{ padding: '0.35rem 0.75rem', fontSize: '0.75rem', marginTop: '1rem', width: 'fit-content' }} onClick={() => { setActiveQuiz(q); setAnswers({}); setResult(null); }}>
+                  <button className="btn btn-primary" style={{ padding: '0.35rem 0.75rem', fontSize: '0.75rem', marginTop: '1rem', width: 'fit-content' }} onClick={() => { setActiveQuiz(q); answersRef.current = {}; setAnswers({}); setResult(null); setTimeLeft(90); }}>
                     Start Quiz
                   </button>
                 </div>
