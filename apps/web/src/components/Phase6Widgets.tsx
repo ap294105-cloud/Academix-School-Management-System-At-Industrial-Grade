@@ -22,7 +22,7 @@ export function StudentLeaderboardWidget() {
   const fetchLeaderboard = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('token') || '';
+      const token = localStorage.getItem('sms_token') || '';
       const res = await fetch('/api/academic/leaderboard', {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
